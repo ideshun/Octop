@@ -241,6 +241,7 @@ describe("collectToolMediaFromToolData", () => {
     expect(isMediaPushTool("send_file_to_user")).toBe(true);
     expect(isMediaPushTool("namespace/desktop_screenshot")).toBe(true);
     expect(isMediaPushTool("generate_image")).toBe(true);
+    expect(isMediaPushTool("generate_3d")).toBe(true);
     expect(isMediaPushTool("ls")).toBe(false);
     expect(isMediaPushTool("read_file")).toBe(false);
     expect(isMediaPushTool("browser_use")).toBe(false);
