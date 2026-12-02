@@ -1,17 +1,12 @@
-"""Token usage router — query the usage_log ledger.
+"""Token usage router — query the usage_log ledger and analytics views.
 
-  GET /api/usage/summary             → caller's own roll-up
-  GET /api/usage/summary?as_user=N   → admin scope; another user's roll-up
-  GET /api/usage/summary?agent_id=X  → scope to one agent (must be visible)
-  GET /api/usage/export.xlsx         → Excel detail for the same scope
-  GET /api/admin/usage/summary       → global roll-up (admin only)
-  GET /api/admin/usage/export.xlsx   → Excel detail (admin only)
-
-Query params:
-  window      = today | yesterday | last_7d | last_30d | all
-                | day:YYYY-MM-DD | month:YYYY-MM
-                | range:YYYY-MM-DD:YYYY-MM-DD   (default last_30d)
-  granularity = total | by_day | by_agent | by_model | by_user  (default by_day)
+GET /api/usage/summary             → caller's own roll-up
+GET /api/usage/overview            → overview, split trend, 52-week calendar & insights
+GET /api/usage/ledger              → paginated usage_log ledger rows
+GET /api/usage/sessions            → session-level usage & tool latency breakdown
+GET /api/usage/context             → expert context health & session watermark curves
+GET /api/usage/export.xlsx         → Excel detail for the same scope
+GET /api/admin/usage/*             → global roll-ups & analytics (admin only)
 """
 
 from __future__ import annotations
@@ -28,6 +23,12 @@ from octop.api.common.usage_xlsx import build_usage_xlsx
 from octop.api.deps import current_user, get_server
 from octop.i18n import tr
 from octop.infra.errors import ErrorCode, OctopError
+from octop.infra.usage.analytics import (
+    build_usage_context,
+    build_usage_ledger,
+    build_usage_overview,
+    build_usage_sessions,
+)
 from octop.infra.utils.locale import normalize_locale, resolve_request_locale
 
 router = APIRouter()
@@ -45,9 +46,7 @@ def _resolve_user_scope(
     as_user: int | None,
     server: Any,
 ) -> int:
-    """Mirror of the agents router's ``?as_user=`` semantics: an admin
-    may query another user's bucket; non-admins are pinned to their own
-    id."""
+    """Mirror of the agents router's ``?as_user=`` semantics."""
     if as_user is None or as_user == user.id:
         return int(user.id)
     if not user.is_admin:
@@ -71,6 +70,9 @@ def _summary_or_raise(
     agent_id: str | None,
     window: str,
     granularity: str,
+    source: str | None = None,
+    model: str | None = None,
+    max_buckets: int | None = None,
 ) -> dict[str, Any]:
     try:
         return cast(
@@ -81,18 +83,38 @@ def _summary_or_raise(
                 window=window,
                 granularity=granularity,
                 timezone=_server_timezone(server),
+                source=source,
+                model=model,
+                max_buckets=max_buckets,
             ),
         )
     except ValueError as exc:
         raise OctopError(ErrorCode.INTERNAL_ERROR, str(exc), status=400) from exc
 
 
-def _assert_agent_exists(server: Any, agent_id: str | None) -> None:
+def _assert_agent_exists(
+    server: Any,
+    agent_id: str | None,
+    *,
+    user_id: int | None = None,
+) -> None:
     if agent_id is None:
         return
     assert server.app_runtime is not None
-    if server.app_runtime.agent_registry.get_row(agent_id) is None:
-        raise OctopError(ErrorCode.AGENT_NOT_FOUND, f"agent {agent_id!r} not found")
+    if server.app_runtime.agent_registry.get_row(agent_id) is not None:
+        return
+    # Allow filtering deleted experts when historical usage rows exist in scope.
+    if (
+        server.services.usage_repo.count_detail(
+            user_id=user_id,
+            agent_id=agent_id,
+            window="all",
+            timezone=_server_timezone(server),
+        )
+        > 0
+    ):
+        return
+    raise OctopError(ErrorCode.AGENT_NOT_FOUND, f"agent {agent_id!r} not found")
 
 
 def _agent_name_map(server: Any) -> dict[str, str]:
@@ -101,11 +123,7 @@ def _agent_name_map(server: Any) -> dict[str, str]:
 
 
 def _label_agent_buckets(server: Any, payload: dict[str, Any]) -> dict[str, Any]:
-    """Replace ``by_agent`` bucket labels with expert names.
-
-    The ledger groups by ``agent_id``. The signed-in user's agent list cannot
-    name experts owned by other accounts, so the admin table would show ids.
-    """
+    """Replace ``by_agent`` bucket labels with live names or preserved snapshots."""
     if str(payload.get("granularity") or "") != "by_agent":
         return payload
     names = _agent_name_map(server)
@@ -114,9 +132,13 @@ def _label_agent_buckets(server: Any, payload: dict[str, Any]) -> dict[str, Any]
         if not isinstance(bucket, dict):
             labeled.append(bucket)
             continue
-        name = names.get(str(bucket.get("key") or ""), "").strip()
-        if name:
-            bucket = {**bucket, "label": name}
+        key = str(bucket.get("key") or "")
+        live_name = names.get(key, "").strip()
+        if live_name:
+            bucket = {**bucket, "label": live_name, "deleted": False}
+        else:
+            snap = str(bucket.get("snapshot_name") or "").strip()
+            bucket = {**bucket, "label": snap or key, "deleted": True}
         labeled.append(bucket)
     return {**payload, "buckets": labeled}
 
@@ -145,7 +167,7 @@ def _user_chart_labels(server: Any) -> dict[int, str]:
 
 
 def _label_user_buckets(server: Any, payload: dict[str, Any]) -> dict[str, Any]:
-    """Replace ``by_user`` bucket labels with display names."""
+    """Replace ``by_user`` bucket labels with live display names or snapshots."""
     if str(payload.get("granularity") or "") != "by_user":
         return payload
     names = _user_chart_labels(server)
@@ -163,9 +185,12 @@ def _label_user_buckets(server: Any, payload: dict[str, Any]) -> dict[str, Any]:
         except ValueError:
             labeled.append(bucket)
             continue
-        name = names.get(uid, "").strip()
-        if name:
-            bucket = {**bucket, "label": name}
+        live_name = names.get(uid, "").strip()
+        if live_name:
+            bucket = {**bucket, "label": live_name, "deleted": False}
+        else:
+            snap = str(bucket.get("snapshot_name") or "").strip()
+            bucket = {**bucket, "label": snap or str(uid), "deleted": True}
         labeled.append(bucket)
     return {**payload, "buckets": labeled}
 
@@ -212,15 +237,27 @@ def _export_response(
     user_id: int | None,
     agent_id: str | None,
     window: str,
+    source: str | None = None,
+    model: str | None = None,
 ) -> StreamingResponse:
     timezone = _server_timezone(server)
     locale = resolve_request_locale(request)
     try:
+        total_rows = server.services.usage_repo.count_detail(
+            user_id=user_id,
+            agent_id=agent_id,
+            window=window,
+            timezone=timezone,
+            source=source,
+            model=model,
+        )
         rows = server.services.usage_repo.list_detail(
             user_id=user_id,
             agent_id=agent_id,
             window=window,
             timezone=timezone,
+            source=source,
+            model=model,
         )
     except ValueError as exc:
         raise OctopError(ErrorCode.INTERNAL_ERROR, str(exc), status=400) from exc
@@ -231,13 +268,20 @@ def _export_response(
         agent_id=agent_id,
         window=window,
         granularity="by_day",
+        source=source,
+        model=model,
     )["buckets"]
-    by_agent = _summary_or_raise(
-        server=server,
-        user_id=user_id,
-        agent_id=agent_id,
-        window=window,
-        granularity="by_agent",
+    by_agent = _present_summary(
+        server,
+        _summary_or_raise(
+            server=server,
+            user_id=user_id,
+            agent_id=agent_id,
+            window=window,
+            granularity="by_agent",
+            source=source,
+            model=model,
+        ),
     )["buckets"]
     by_model = _summary_or_raise(
         server=server,
@@ -245,6 +289,8 @@ def _export_response(
         agent_id=agent_id,
         window=window,
         granularity="by_model",
+        source=source,
+        model=model,
     )["buckets"]
 
     payload = build_usage_xlsx(
@@ -256,26 +302,46 @@ def _export_response(
         usernames=_username_map(server),
         timezone=timezone,
         locale=locale,
+        total_detail_rows=total_rows,
     )
     filename = _export_filename(window, locale=locale)
+    headers = {
+        "Content-Disposition": content_disposition(filename),
+        "X-Octop-Export-Truncated": "true" if total_rows > len(rows) else "false",
+        "X-Octop-Export-Total-Rows": str(total_rows),
+        "X-Octop-Export-Rows": str(len(rows)),
+    }
     return StreamingResponse(
         BytesIO(payload),
         media_type=_XLSX_MEDIA,
-        headers={"Content-Disposition": content_disposition(filename)},
+        headers=headers,
     )
 
 
-@router.get("/usage/summary")
+def _call_analytics(fn: Any, **kwargs: Any) -> dict[str, Any]:
+    try:
+        return cast("dict[str, Any]", fn(**kwargs))
+    except ValueError as exc:
+        raise OctopError(ErrorCode.INTERNAL_ERROR, str(exc), status=400) from exc
+
+
+# --- user routes ---------------------------------------------------------
+
+
+@router.get("/usage/summary", summary="Token usage summary by granularity")
 async def user_summary(
     window: str = "last_30d",
     granularity: str = "by_day",
     agent_id: str | None = None,
     as_user: int | None = None,
+    source: str | None = None,
+    model: str | None = None,
+    max_buckets: int | None = None,
     user: Any = Depends(current_user),
     server: Any = Depends(get_server),
 ) -> dict[str, Any]:
     user_id = _resolve_user_scope(user=user, as_user=as_user, server=server)
-    _assert_agent_exists(server, agent_id)
+    _assert_agent_exists(server, agent_id, user_id=user_id)
     return _present_summary(
         server,
         _summary_or_raise(
@@ -284,7 +350,116 @@ async def user_summary(
             agent_id=agent_id,
             window=window,
             granularity=granularity,
+            source=source,
+            model=model,
+            max_buckets=max_buckets,
         ),
+    )
+
+
+@router.get("/usage/overview", summary="Token usage overview, split trend, and 52-week calendar")
+async def user_overview(
+    window: str = "last_30d",
+    split_by: str = "model",
+    agent_id: str | None = None,
+    as_user: int | None = None,
+    source: str | None = None,
+    model: str | None = None,
+    user: Any = Depends(current_user),
+    server: Any = Depends(get_server),
+) -> dict[str, Any]:
+    user_id = _resolve_user_scope(user=user, as_user=as_user, server=server)
+    _assert_agent_exists(server, agent_id, user_id=user_id)
+    return _call_analytics(
+        build_usage_overview,
+        server=server,
+        user_id=user_id,
+        agent_id=agent_id,
+        source=source,
+        model=model,
+        window=window,
+        split_by=split_by,
+        timezone=_server_timezone(server),
+    )
+
+
+@router.get("/usage/ledger", summary="Paginated token usage request ledger")
+async def user_ledger(
+    window: str = "last_30d",
+    agent_id: str | None = None,
+    as_user: int | None = None,
+    source: str | None = None,
+    model: str | None = None,
+    q: str | None = None,
+    limit: int = 30,
+    offset: int = 0,
+    user: Any = Depends(current_user),
+    server: Any = Depends(get_server),
+) -> dict[str, Any]:
+    user_id = _resolve_user_scope(user=user, as_user=as_user, server=server)
+    _assert_agent_exists(server, agent_id, user_id=user_id)
+    return _call_analytics(
+        build_usage_ledger,
+        server=server,
+        user_id=user_id,
+        agent_id=agent_id,
+        source=source,
+        model=model,
+        window=window,
+        query=q,
+        limit=limit,
+        offset=offset,
+        timezone=_server_timezone(server),
+    )
+
+
+@router.get("/usage/sessions", summary="Session-level token usage and tool latency")
+async def user_sessions(
+    window: str = "last_30d",
+    agent_id: str | None = None,
+    as_user: int | None = None,
+    source: str | None = None,
+    model: str | None = None,
+    sort_by: str = "tokens",
+    q: str | None = None,
+    limit: int = 30,
+    user: Any = Depends(current_user),
+    server: Any = Depends(get_server),
+) -> dict[str, Any]:
+    user_id = _resolve_user_scope(user=user, as_user=as_user, server=server)
+    _assert_agent_exists(server, agent_id, user_id=user_id)
+    return _call_analytics(
+        build_usage_sessions,
+        server=server,
+        user_id=user_id,
+        agent_id=agent_id,
+        source=source,
+        model=model,
+        window=window,
+        sort_by=sort_by,
+        query=q,
+        limit=limit,
+        timezone=_server_timezone(server),
+    )
+
+
+@router.get("/usage/context", summary="Expert context health scores and session watermarks")
+async def user_context(
+    window: str = "last_30d",
+    agent_id: str | None = None,
+    as_user: int | None = None,
+    user: Any = Depends(current_user),
+    server: Any = Depends(get_server),
+) -> dict[str, Any]:
+    user_id = _resolve_user_scope(user=user, as_user=as_user, server=server)
+    _assert_agent_exists(server, agent_id, user_id=user_id)
+    return _call_analytics(
+        build_usage_context,
+        server=server,
+        user_id=user_id,
+        agent_id=agent_id,
+        window=window,
+        timezone=_server_timezone(server),
     )
 
 
@@ -298,38 +473,48 @@ async def user_export(
     window: str = "last_30d",
     agent_id: str | None = None,
     as_user: int | None = None,
+    source: str | None = None,
+    model: str | None = None,
     user: Any = Depends(current_user),
     server: Any = Depends(get_server),
 ) -> StreamingResponse:
     user_id = _resolve_user_scope(user=user, as_user=as_user, server=server)
-    _assert_agent_exists(server, agent_id)
+    _assert_agent_exists(server, agent_id, user_id=user_id)
     return _export_response(
         request=request,
         server=server,
         user_id=user_id,
         agent_id=agent_id,
         window=window,
+        source=source,
+        model=model,
     )
 
 
-# --- admin --------------------------------------------------------------
+# --- admin routes --------------------------------------------------------
 
 admin_router = APIRouter()
 
 
-@admin_router.get("/usage/summary")
+def _require_admin(user: Any) -> None:
+    if not user.is_admin:
+        raise OctopError(ErrorCode.FORBIDDEN, "admin required")
+
+
+@admin_router.get("/usage/summary", summary="Global token usage summary (admin)")
 async def admin_summary(
     window: str = "last_30d",
     granularity: str = "by_day",
     user_id: int | None = None,
     agent_id: str | None = None,
+    source: str | None = None,
+    model: str | None = None,
+    max_buckets: int | None = None,
     user: Any = Depends(current_user),
     server: Any = Depends(get_server),
 ) -> dict[str, Any]:
-    """Global usage roll-up. Optional ``user_id`` / ``agent_id`` narrow
-    the scope; absent both fields mean *all rows*. Admin only."""
-    if not user.is_admin:
-        raise OctopError(ErrorCode.FORBIDDEN, "admin required")
+    """Global usage roll-up. Optional ``user_id`` / ``agent_id`` / ``source`` narrow the scope."""
+    _require_admin(user)
     return _present_summary(
         server,
         _summary_or_raise(
@@ -338,7 +523,112 @@ async def admin_summary(
             agent_id=agent_id,
             window=window,
             granularity=granularity,
+            source=source,
+            model=model,
+            max_buckets=max_buckets,
         ),
+    )
+
+
+@admin_router.get("/usage/overview", summary="Global token usage overview and trend (admin)")
+async def admin_overview(
+    window: str = "last_30d",
+    split_by: str = "model",
+    user_id: int | None = None,
+    agent_id: str | None = None,
+    source: str | None = None,
+    model: str | None = None,
+    user: Any = Depends(current_user),
+    server: Any = Depends(get_server),
+) -> dict[str, Any]:
+    _require_admin(user)
+    return _call_analytics(
+        build_usage_overview,
+        server=server,
+        user_id=user_id,
+        agent_id=agent_id,
+        source=source,
+        model=model,
+        window=window,
+        split_by=split_by,
+        timezone=_server_timezone(server),
+    )
+
+
+@admin_router.get("/usage/ledger", summary="Global paginated usage ledger (admin)")
+async def admin_ledger(
+    window: str = "last_30d",
+    user_id: int | None = None,
+    agent_id: str | None = None,
+    source: str | None = None,
+    model: str | None = None,
+    q: str | None = None,
+    limit: int = 30,
+    offset: int = 0,
+    user: Any = Depends(current_user),
+    server: Any = Depends(get_server),
+) -> dict[str, Any]:
+    _require_admin(user)
+    return _call_analytics(
+        build_usage_ledger,
+        server=server,
+        user_id=user_id,
+        agent_id=agent_id,
+        source=source,
+        model=model,
+        window=window,
+        query=q,
+        limit=limit,
+        offset=offset,
+        timezone=_server_timezone(server),
+    )
+
+
+@admin_router.get("/usage/sessions", summary="Global session usage and tool latency (admin)")
+async def admin_sessions(
+    window: str = "last_30d",
+    user_id: int | None = None,
+    agent_id: str | None = None,
+    source: str | None = None,
+    model: str | None = None,
+    sort_by: str = "tokens",
+    q: str | None = None,
+    limit: int = 30,
+    user: Any = Depends(current_user),
+    server: Any = Depends(get_server),
+) -> dict[str, Any]:
+    _require_admin(user)
+    return _call_analytics(
+        build_usage_sessions,
+        server=server,
+        user_id=user_id,
+        agent_id=agent_id,
+        source=source,
+        model=model,
+        window=window,
+        sort_by=sort_by,
+        query=q,
+        limit=limit,
+        timezone=_server_timezone(server),
+    )
+
+
+@admin_router.get("/usage/context", summary="Global expert context health and watermarks (admin)")
+async def admin_context(
+    window: str = "last_30d",
+    user_id: int | None = None,
+    agent_id: str | None = None,
+    user: Any = Depends(current_user),
+    server: Any = Depends(get_server),
+) -> dict[str, Any]:
+    _require_admin(user)
+    return _call_analytics(
+        build_usage_context,
+        server=server,
+        user_id=user_id,
+        agent_id=agent_id,
+        window=window,
+        timezone=_server_timezone(server),
     )
 
 
@@ -352,15 +642,18 @@ async def admin_export(
     window: str = "last_30d",
     user_id: int | None = None,
     agent_id: str | None = None,
+    source: str | None = None,
+    model: str | None = None,
     user: Any = Depends(current_user),
     server: Any = Depends(get_server),
 ) -> StreamingResponse:
-    if not user.is_admin:
-        raise OctopError(ErrorCode.FORBIDDEN, "admin required")
+    _require_admin(user)
     return _export_response(
         request=request,
         server=server,
         user_id=user_id,
         agent_id=agent_id,
         window=window,
+        source=source,
+        model=model,
     )

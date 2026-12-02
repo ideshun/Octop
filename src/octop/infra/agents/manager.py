@@ -4889,6 +4889,41 @@ class AgentManager:
                 built.subagents_path = managed_subagent_dir(runner_id)
         return built
 
+    def _make_aux_usage_callback(self, row: AgentRow) -> Callable[[Any], None]:
+        """Record token usage emitted by harness background LLM calls."""
+        agent_id = row.agent_id
+        owner_id = int(row.user_id or 0)
+        fallback_agent_name = str(row.name or "")
+
+        def _on_aux_usage(event: Any) -> None:
+            usage_repo = getattr(self._repos, "usage_repo", None)
+            if usage_repo is None or owner_id <= 0:
+                return
+            raw_usage = getattr(event, "usage", None)
+            if not isinstance(raw_usage, dict):
+                return
+            from octop.infra.gateway.process.usage_record import record_turn_usage  # noqa: PLC0415
+
+            source = str(getattr(event, "source", "") or "memory_extract")
+            model_ref = str(getattr(event, "model_ref", "") or "").strip() or None
+            response_model = str(getattr(event, "response_model", "") or "")
+            thread_id = str(getattr(event, "thread_id", "") or "")
+            agent_row = self._repos.agent_repo.get(agent_id)
+            user_row = self._repos.user_repo.get(owner_id)
+            record_turn_usage(
+                usage_repo,
+                agent_id=agent_id,
+                user_id=owner_id,
+                thread_id=thread_id,
+                usage={**raw_usage, "model": response_model},
+                source=source,
+                model_ref=model_ref,
+                agent_name=str(getattr(agent_row, "name", "") or fallback_agent_name),
+                username=str(getattr(user_row, "username", "") or ""),
+            )
+
+        return _on_aux_usage
+
     def _build_harness_config(self, row: AgentRow) -> HarnessAgentConfig:
         """Convert an AgentRow into a HarnessAgentConfig."""
         from octop_harness.middleware.bootstrap import bootstrap_marker_exists  # noqa: PLC0415
@@ -5222,6 +5257,8 @@ class AgentManager:
         harness_fields: dict[str, Any] = {}
         if "decision" in _HARNESS_AGENT_CONFIG_FIELDS:
             harness_fields["decision"] = self._decision.harness_config()
+        if "on_aux_usage" in _HARNESS_AGENT_CONFIG_FIELDS:
+            harness_fields["on_aux_usage"] = self._make_aux_usage_callback(row)
 
         harness_cfg = HarnessAgentConfig(
             name=self._runtime_memory_namespace(row.agent_id),
