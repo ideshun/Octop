@@ -124,7 +124,7 @@ function PageShell({
   const contentPad = isMobile ? 12 : 24;
   /** Fill layout, or mobile path-tabs that must stay pinned above the body. */
   const pinBody = Boolean(fill || (isMobile && pathTabs));
-  const useCustomBottomGap = !pinBody && bottomGap !== undefined;
+  const hasBottomGap = bottomGap !== undefined;
   /**
    * iOS PWA home-indicator band. When the content area scrolls, the inset
    * belongs at the end of the scrollport so it is only spent once the user
@@ -133,10 +133,10 @@ function PageShell({
    * outside the card.
    */
   const safeBottom = "env(safe-area-inset-bottom, 0px)";
-  const outerPadBottom = pinBody
-    ? `calc(${outerPad}px + ${safeBottom})`
-    : useCustomBottomGap
+  const outerPadBottom = hasBottomGap
     ? "0px"
+    : pinBody
+    ? `calc(${outerPad}px + ${safeBottom})`
     : `${outerPad}px`;
 
   const titleActions =
@@ -207,11 +207,13 @@ function PageShell({
           background: "transparent",
           borderRadius: 8,
           padding: 0,
-          paddingBottom: pinBody
+          paddingBottom: hasBottomGap
+            ? pinBody
+              ? `${bottomGap}px`
+              : `calc(${bottomGap}px + ${safeBottom})`
+            : pinBody
             ? contentPad
-            : `calc(${
-                useCustomBottomGap ? bottomGap : contentPad
-              }px + ${safeBottom})`,
+            : `calc(${contentPad}px + ${safeBottom})`,
           // Mobile: never create a page-level horizontal scrollbar; wide
           // tables scroll via antd scroll.x inside their own wrapper.
           overflowX: pinBody || isMobile ? "hidden" : "auto",
