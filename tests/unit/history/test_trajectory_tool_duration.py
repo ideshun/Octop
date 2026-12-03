@@ -79,7 +79,7 @@ def test_streaming_tool_call_measures_full_duration_without_polluting_payload(
     )
     svc.finish_turn("t-1")
 
-    events = repo.list_for_threads(["t-1"], kinds=["tool"])
+    events = [ev for ev in repo.iter_for_export("t-1") if ev.kind == "tool"]
     assert len(events) == 1
     ev = events[0]
     assert ev.payload.get("tool_duration_ms") == 1500

@@ -175,18 +175,25 @@ def _provider_sql_expr(*, dialect: str) -> str:
     )
 
 
-_USAGE_ROW_COLS = (
-    "id, ts, agent_id, user_id, thread_id, model, "
-    "input_tokens, uncached_input_tokens, "
-    "cache_read_tokens, cache_write_tokens, "
-    "output_tokens, reasoning_tokens, total_tokens, "
-    "model_calls, source, agent_name, username"
-)
-
-
 class UsageRepo:
     def __init__(self, db: DatabasePool):
         self._db = db
+        self._has_snapshot_cols: bool | None = None
+
+    def _supports_snapshot_columns(self, conn: Any) -> bool:
+        if self._has_snapshot_cols is not None:
+            return self._has_snapshot_cols
+        if self._db.dialect == "postgresql":
+            rows = conn.execute(
+                "SELECT column_name FROM information_schema.columns "
+                "WHERE table_name = 'usage_log' AND column_name IN ('agent_name', 'username')"
+            ).fetchall()
+            cols = {str(r["column_name"]) for r in rows}
+        else:
+            rows = conn.execute("PRAGMA table_info(usage_log)").fetchall()
+            cols = {str(r["name"]) for r in rows}
+        self._has_snapshot_cols = {"agent_name", "username"}.issubset(cols)
+        return self._has_snapshot_cols
 
     # --- write -----------------------------------------------------------
 
@@ -218,8 +225,8 @@ class UsageRepo:
                     ts, agent_id, user_id, thread_id, model,
                     input_tokens, uncached_input_tokens,
                     cache_read_tokens, cache_write_tokens,
-                    output_tokens, reasoning_tokens, total_tokens,
-                    model_calls, source, agent_name, username
+                    output_tokens, reasoning_tokens, total_tokens, model_calls, source,
+                    agent_name, username
                 ) VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)
                 """,
                 (
@@ -293,7 +300,11 @@ class UsageRepo:
         model: str | None = None,
         max_buckets: int | None = None,
     ) -> dict[str, Any]:
-        """Aggregate usage rows, optionally filtered to one user/agent/source/model."""
+        """Aggregate usage rows, optionally filtered to one user/agent/source/model.
+
+        ``user_id=None`` and ``agent_id=None`` returns global totals
+        (admin scope); otherwise rows are scoped accordingly.
+        """
         norm_source = _normalize_source_filter(source)
         where_sql, params, start, end = self._scope_filter(
             user_id=user_id,
@@ -590,9 +601,19 @@ class UsageRepo:
         with self._db.connect() as conn:
             rows = conn.execute(
                 f"""
-                SELECT {_USAGE_ROW_COLS}
+                SELECT
+                    id, ts, agent_id, user_id, thread_id, model,
+                    input_tokens, uncached_input_tokens,
+                    cache_read_tokens, cache_write_tokens,
+                    output_tokens, reasoning_tokens, total_tokens,
+                    model_calls, source, agent_name, username
                 FROM (
-                    SELECT {_USAGE_ROW_COLS}
+                    SELECT
+                        id, ts, agent_id, user_id, thread_id, model,
+                        input_tokens, uncached_input_tokens,
+                        cache_read_tokens, cache_write_tokens,
+                        output_tokens, reasoning_tokens, total_tokens,
+                        model_calls, source, agent_name, username
                     FROM usage_log
                     WHERE {where_sql}
                     ORDER BY ts DESC, id DESC
@@ -627,7 +648,7 @@ class UsageRepo:
         with self._db.connect() as conn:
             rows = conn.execute(
                 f"""
-                SELECT {_USAGE_ROW_COLS}
+                SELECT *
                 FROM usage_log
                 WHERE {where_sql}
                 ORDER BY ts ASC, id ASC
@@ -658,20 +679,29 @@ class UsageRepo:
             source=source,
             model=model,
         )
-        q = (query or "").strip().lower()
-        if q:
-            like = f"%{q}%"
-            where_sql += (
-                " AND ("
-                "LOWER(model) LIKE ? OR LOWER(agent_id) LIKE ? "
-                "OR LOWER(agent_name) LIKE ? OR LOWER(username) LIKE ? "
-                "OR LOWER(source) LIKE ? OR LOWER(thread_id) LIKE ?"
-                ")"
-            )
-            params.extend([like, like, like, like, like, like])
         safe_limit = max(1, min(int(limit), 200))
         safe_offset = max(0, int(offset))
         with self._db.connect() as conn:
+            q = (query or "").strip().lower()
+            if q:
+                like = f"%{q}%"
+                if self._supports_snapshot_columns(conn):
+                    where_sql += (
+                        " AND ("
+                        "LOWER(model) LIKE ? OR LOWER(agent_id) LIKE ? "
+                        "OR LOWER(agent_name) LIKE ? OR LOWER(username) LIKE ? "
+                        "OR LOWER(source) LIKE ? OR LOWER(thread_id) LIKE ?"
+                        ")"
+                    )
+                    params.extend([like, like, like, like, like, like])
+                else:
+                    where_sql += (
+                        " AND ("
+                        "LOWER(model) LIKE ? OR LOWER(agent_id) LIKE ? "
+                        "OR LOWER(source) LIKE ? OR LOWER(thread_id) LIKE ?"
+                        ")"
+                    )
+                    params.extend([like, like, like, like])
             cnt_row = conn.execute(
                 f"SELECT COUNT(*) AS cnt FROM usage_log WHERE {where_sql}",
                 params,
@@ -679,7 +709,7 @@ class UsageRepo:
             total = int(cnt_row["cnt"] if cnt_row is not None else 0)
             rows = conn.execute(
                 f"""
-                SELECT {_USAGE_ROW_COLS}
+                SELECT *
                 FROM usage_log
                 WHERE {where_sql}
                 ORDER BY ts DESC, id DESC

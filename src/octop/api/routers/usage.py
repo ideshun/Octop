@@ -513,7 +513,8 @@ async def admin_summary(
     user: Any = Depends(current_user),
     server: Any = Depends(get_server),
 ) -> dict[str, Any]:
-    """Global usage roll-up. Optional ``user_id`` / ``agent_id`` / ``source`` narrow the scope."""
+    """Global usage roll-up. Optional ``user_id`` / ``agent_id`` / ``source`` / ``model`` narrow
+    the scope; absent filters mean *all rows*. Admin only."""
     _require_admin(user)
     return _present_summary(
         server,
