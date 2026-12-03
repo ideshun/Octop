@@ -4921,8 +4921,10 @@ class AgentManager:
             model_ref = str(getattr(event, "model_ref", "") or "").strip() or None
             response_model = str(getattr(event, "response_model", "") or "").strip()
             thread_id = str(getattr(event, "thread_id", "") or "")
-            agent_row = self._repos.agent_repo.get(agent_id)
-            user_row = self._repos.user_repo.get(owner_id)
+            agent_repo = getattr(self._repos, "agent_repo", None)
+            user_repo = getattr(self._repos, "user_repo", None)
+            agent_row = agent_repo.get(agent_id) if agent_repo is not None else None
+            user_row = user_repo.get(owner_id) if user_repo is not None else None
             record_turn_usage(
                 usage_repo,
                 agent_id=agent_id,

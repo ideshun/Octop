@@ -57,7 +57,7 @@ def test_agent_manager_aux_usage_callback_records_background_source(tmp_path: Pa
     rows = usage.list_detail(user_id=uid, window="all")
     assert len(rows) == 1
     assert rows[0].source == "memory_extract"
-    assert rows[0].model == "gpt-4.1-mini"
+    assert rows[0].model == "openai/gpt-4.1-mini"
     assert rows[0].input_tokens == 320
     assert rows[0].output_tokens == 80
     assert rows[0].thread_id == "thr-mem-1"
