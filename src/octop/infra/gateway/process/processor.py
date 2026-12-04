@@ -1012,19 +1012,29 @@ class GlobalProcessor:
                         "no models are accessible to this user",
                     )
             return _ResolvedModelRoute(None, automatic=True)
-        try:
+        if needs_multimodal and user_id > 0:
+            try:
+                resolved = providers.resolve_model_for_multimodal_turn(
+                    model_ref,
+                    needs_multimodal=needs_multimodal,
+                    allowed=lambda ref: self._agent_manager.model_ref_allowed_for_user(
+                        user_id, ref
+                    ),
+                )
+            except TypeError:
+                resolved = providers.resolve_model_for_multimodal_turn(
+                    model_ref,
+                    needs_multimodal=needs_multimodal,
+                )
+                if resolved and not self._agent_manager.model_ref_allowed_for_user(
+                    user_id, resolved
+                ):
+                    resolved = model_ref
+        else:
             resolved = providers.resolve_model_for_multimodal_turn(
                 model_ref,
                 needs_multimodal=needs_multimodal,
-                allowed=lambda ref: self._agent_manager.model_ref_allowed_for_user(user_id, ref),
             )
-        except TypeError:
-            resolved = providers.resolve_model_for_multimodal_turn(
-                model_ref,
-                needs_multimodal=needs_multimodal,
-            )
-            if resolved and not self._agent_manager.model_ref_allowed_for_user(user_id, resolved):
-                resolved = model_ref
         if resolved != model_ref:
             automatic = True
         return _ResolvedModelRoute(resolved, automatic=automatic)
