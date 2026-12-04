@@ -223,7 +223,9 @@ def control_plane_roots(
     """Canonical control-plane home directories (instance home + ``OCTOP_HOME``)."""
     candidates: list[Path] = []
     if paths is not None:
-        candidates.append(paths.root)
+        root = getattr(paths, "root", None)
+        if isinstance(root, (Path, str)):
+            candidates.append(Path(root))
     candidates.extend(extra_roots)
     candidates.append(PathLayout.from_env().root)
     unique: list[Path] = []
