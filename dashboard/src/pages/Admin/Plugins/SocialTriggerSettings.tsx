@@ -17,6 +17,7 @@ import {
 } from "antd";
 import { useTranslation } from "react-i18next";
 import { message } from "@/utils/antdMessage";
+import { showConfirmModal } from "@/utils/confirmModal";
 import {
   pluginsApi,
   type SocialTriggerPolicy,
@@ -407,7 +408,7 @@ export function SocialTriggerSettingsPanel() {
 
   const navigate = (change: () => void) => {
     if (dirty)
-      Modal.confirm({
+      showConfirmModal({
         title: text("unsaved"),
         content: text("unsavedHelp"),
         onOk: change,
