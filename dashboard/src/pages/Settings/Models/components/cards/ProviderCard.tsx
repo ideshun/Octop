@@ -285,12 +285,12 @@ export function ProviderCard({
     </div>
   );
 
-  const statusToneStyle =
+  const stateTone =
     statusTone === "active"
-      ? { color: "#52c41a", background: "rgba(82, 196, 26, 0.12)" }
+      ? "success"
       : statusTone === "configured"
-      ? { color: "#1677ff", background: "rgba(22, 119, 255, 0.12)" }
-      : { color: "#8c8c8c", background: "rgba(140, 140, 140, 0.12)" };
+      ? "info"
+      : "neutral";
 
   if (catalog) {
     return (
@@ -313,9 +313,7 @@ export function ProviderCard({
             <OctopCardTitleBlock>
               <OctopCardNameRow>
                 <OctopCardName>{providerDisplayName(provider)}</OctopCardName>
-                <OctopCardState style={statusToneStyle}>
-                  {statusLabel}
-                </OctopCardState>
+                <OctopCardState tone={stateTone}>{statusLabel}</OctopCardState>
               </OctopCardNameRow>
             </OctopCardTitleBlock>
             <OctopCardHeaderActions
