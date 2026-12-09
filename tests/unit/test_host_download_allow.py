@@ -107,3 +107,108 @@ def test_file_url_windows_drive_decodes_unicode() -> None:
     """file:///C:/… must unquote and match native Path form (Windows CI)."""
     url = "file:///C:/Users/me/out/%E4%BF%9D%E6%8A%A4.pptx"
     assert file_url_to_abs_path(url) == str(Path("C:/Users/me/out/保护.pptx"))
+
+
+@pytest.mark.skipif(
+    __import__("os").name != "posix",
+    reason="POSIX /root home semantics",
+)
+def test_root_home_workspace_allowed_only_when_process_home_is_root(
+    monkeypatch: pytest.MonkeyPatch,
+) -> None:
+    """When Octop runs as root (HOME=/root), workspace paths under /root/.octop/agents/<id> pass while secrets/non-root homes stay denied."""
+    from octop.infra.gateway.media import backend_files
+
+    ws = Path("/root/.octop/agents/BGB2F5")
+    octop_root = Path("/root/.octop")
+
+    # 1) Process running as root (HOME=/root): workspace tree/files pass; control plane & ~/.ssh fail.
+    monkeypatch.setattr(backend_files, "host_home_dir", lambda: Path("/root"))
+    assert (
+        backend_files.is_allowed_workspace_path(
+            ".", workspace=ws, control_plane_roots_extra=(octop_root,), agent_id="BGB2F5"
+        )
+        is True
+    )
+    assert (
+        backend_files.is_allowed_workspace_path(
+            "outbound/report.pdf",
+            workspace=ws,
+            control_plane_roots_extra=(octop_root,),
+            agent_id="BGB2F5",
+        )
+        is True
+    )
+    assert (
+        is_allowed_host_download_abs_path(
+            "/root/.octop/agents/BGB2F5/outbound/report.pdf",
+            workspace=ws,
+            control_plane_roots_extra=(octop_root,),
+            agent_id="BGB2F5",
+        )
+        is True
+    )
+    assert (
+        backend_files.is_allowed_workspace_path(
+            "~/.octop/octop.db",
+            workspace=ws,
+            control_plane_roots_extra=(octop_root,),
+            agent_id="BGB2F5",
+        )
+        is False
+    )
+    assert (
+        is_allowed_host_download_abs_path(
+            "/root/.octop/octop.db",
+            workspace=ws,
+            control_plane_roots_extra=(octop_root,),
+            agent_id="BGB2F5",
+        )
+        is False
+    )
+    assert (
+        is_allowed_host_download_abs_path(
+            "/root/.octop/agents/OTHER/SOUL.md",
+            workspace=ws,
+            control_plane_roots_extra=(octop_root,),
+            agent_id="BGB2F5",
+        )
+        is False
+    )
+    assert (
+        is_allowed_host_download_abs_path(
+            "/root/.ssh/id_rsa",
+            workspace=ws,
+            control_plane_roots_extra=(octop_root,),
+            agent_id="BGB2F5",
+        )
+        is False
+    )
+    assert (
+        is_allowed_host_download_abs_path(
+            "/etc/passwd",
+            workspace=ws,
+            control_plane_roots_extra=(octop_root,),
+            agent_id="BGB2F5",
+        )
+        is False
+    )
+
+    # 2) Non-root (or filesystem-root) HOME must still deny /root/.
+    for non_root_home in (Path("/home/ubuntu"), Path("/")):
+        monkeypatch.setattr(backend_files, "host_home_dir", lambda h=non_root_home: h)
+        assert (
+            backend_files.is_allowed_workspace_path(
+                ".", workspace=ws, control_plane_roots_extra=(octop_root,), agent_id="BGB2F5"
+            )
+            is False
+        )
+        assert (
+            is_allowed_host_download_abs_path(
+                "/root/.octop/agents/BGB2F5/outbound/report.pdf",
+                workspace=ws,
+                control_plane_roots_extra=(octop_root,),
+                agent_id="BGB2F5",
+            )
+            is False
+        )

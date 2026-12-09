@@ -13,6 +13,8 @@ from typing import Any
 
 import pytest
 
+from tests.support.auth import create_user
+
 
 async def test_list_experts_hides_blank_template(env: Any) -> None:
     c, _srv, auth = env
@@ -578,30 +580,48 @@ async def test_patch_agent_composer_defaults(env: Any) -> None:
 async def test_from_expert_workspace_dir_follows_storage_root(
     env: Any, tmp_path: Path, monkeypatch: pytest.MonkeyPatch
 ) -> None:
-    """Without workspace_root_dir policy, chosen workspace_dir is ignored; with policy, host-root keeps it while scoped roots ignore it."""
+    """Admins keep safe chosen workspace_dir without policy; non-admins require workspace_root_dir and scoped roots always ignore it."""
     monkeypatch.setenv("OCTOP_IN_CONTAINER", "0")
     c, srv, auth = env
     assert srv.app_runtime is not None
     home = srv.app_runtime.agent_registry.paths.root
 
-    # 1) No workspace_root_dir policy: request workspace_dir is ignored and server assigns default.
+    # 1a) Non-admin without workspace_root_dir policy: request workspace_dir is ignored.
+    user_auth = await create_user(c, auth, username="non_admin_ws")
     ignored = tmp_path / "ignored-ws"
-    unassigned = await c.post(
+    non_admin_res = await c.post(
         "/api/agents/from-expert/default",
-        headers=auth,
+        headers=user_auth,
         json={
-            "name": "no-policy-ws-bot",
+            "name": "non-admin-no-policy-ws-bot",
             "backend": {"type": "local_shell", "virtual_mode": True, "root_dir": "/"},
             "workspace_dir": str(ignored),
         },
     )
-    assert unassigned.status_code == 201, unassigned.text
-    unassigned_id = unassigned.json()["agent_id"]
-    unassigned_detail = (await c.get(f"/api/agents/{unassigned_id}", headers=auth)).json()
-    assert unassigned_detail["config"]["workspace_dir"] == str(
-        (home / "agents" / unassigned_id).resolve()
+    assert non_admin_res.status_code == 201, non_admin_res.text
+    non_admin_id = non_admin_res.json()["agent_id"]
+    non_admin_detail = (await c.get(f"/api/agents/{non_admin_id}", headers=user_auth)).json()
+    assert non_admin_detail["config"]["workspace_dir"] == str(
+        (home / "agents" / non_admin_id).resolve()
     )
     assert not ignored.exists()
+
+    # 1b) Admin without workspace_root_dir policy: safe chosen workspace_dir is kept on host-root backend.
+    admin_picked = tmp_path / "admin-picked-ws"
+    admin_res = await c.post(
+        "/api/agents/from-expert/default",
+        headers=auth,
+        json={
+            "name": "admin-no-policy-ws-bot",
+            "backend": {"type": "local_shell", "virtual_mode": True, "root_dir": "/"},
+            "workspace_dir": str(admin_picked),
+        },
+    )
+    assert admin_res.status_code == 201, admin_res.text
+    admin_agent_id = admin_res.json()["agent_id"]
+    admin_detail = (await c.get(f"/api/agents/{admin_agent_id}", headers=auth)).json()
+    assert admin_detail["config"]["workspace_dir"] == str(admin_picked)
+    assert admin_picked.is_dir()
 
     # 2) Admin assigns workspace_root_dir policy: chosen path inside root is kept on host-root backend.
     me = (await c.get("/api/auth/me", headers=auth)).json()

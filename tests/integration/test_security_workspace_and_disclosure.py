@@ -571,3 +571,174 @@ async def test_bootstrap_admin_helper_still_passes_setup_flow(setup_client: Any)
     assert r.status_code == 200
     assert r.json()["wizard_password_path"] is None
     assert r.json()["wizard_password_exists"] is False
+
+
+async def test_admin_custom_workspace_dir_allowed_without_policy_and_in_container(
+    env_with_provider: Any,
+    tmp_path: Path,
+    monkeypatch: pytest.MonkeyPatch,
+) -> None:
+    """Admins can choose and access safe custom workspace_dir without workspace_root_dir (host & container)."""
+    c, srv, admin_auth = env_with_provider
+    assert srv.app_runtime is not None
+    home = srv.app_runtime.agent_registry.paths.root
+    user_auth = await create_user(c, admin_auth, username="non_admin_confined")
+
+    for in_container in ("0", "1"):
+        monkeypatch.setenv("OCTOP_IN_CONTAINER", in_container)
+        custom_dir = tmp_path / f"admin-ws-container-{in_container}"
+        custom_dir.mkdir(parents=True, exist_ok=True)
+        (custom_dir / "note.txt").write_text(f"admin-{in_container}", encoding="utf-8")
+
+        created = await c.post(
+            "/api/agents",
+            headers=admin_auth,
+            json={
+                "name": f"admin-custom-{in_container}",
+                "config": {"workspace_dir": str(custom_dir)},
+            },
+        )
+        assert created.status_code == 201, created.text
+        aid = created.json()["agent_id"]
+        assert created.json()["config"]["workspace_dir"] == str(custom_dir.resolve())
+
+        tree = await c.get(
+            f"/api/agents/{aid}/workspace/tree",
+            params={"path": "/", "from_workspace": "true"},
+            headers=admin_auth,
+        )
+        assert tree.status_code == 200, tree.text
+        assert any(row["path"] == "note.txt" for row in tree.json())
+
+        file_resp = await c.get(
+            f"/api/agents/{aid}/workspace/file",
+            params={"path": "/note.txt", "from_workspace": "true"},
+            headers=admin_auth,
+        )
+        assert file_resp.status_code == 200, file_resp.text
+        assert file_resp.json()["content"] == f"admin-{in_container}"
+
+        dl = await c.get(
+            f"/api/agents/{aid}/workspace/download",
+            params={"path": "note.txt"},
+            headers=admin_auth,
+        )
+        assert dl.status_code == 200, dl.text
+        assert dl.content == f"admin-{in_container}".encode()
+
+        # Non-admin without workspace_root_dir policy still receives server-assigned directory.
+        non_admin_ignored = tmp_path / f"user-ignored-{in_container}"
+        non_admin_res = await c.post(
+            "/api/agents",
+            headers=user_auth,
+            json={
+                "name": f"user-confined-{in_container}",
+                "config": {"workspace_dir": str(non_admin_ignored)},
+            },
+        )
+        assert non_admin_res.status_code == 201, non_admin_res.text
+        uid_agent = non_admin_res.json()["agent_id"]
+        assert non_admin_res.json()["config"]["workspace_dir"] == str(
+            (home / "agents" / uid_agent).resolve()
+        )
+
+    # Admin still cannot register or read control-plane paths.
+    for forbidden_target in (home, home.parent):
+        cp_res = await c.post(
+            "/api/agents",
+            headers=admin_auth,
+            json={
+                "name": f"admin-bad-{forbidden_target.name}",
+                "config": {"workspace_dir": str(forbidden_target)},
+            },
+        )
+        assert cp_res.status_code == 403, cp_res.text
+
+
+@posix_only
+async def test_root_home_workspace_tree_and_download_route_allowed(
+    env_with_agent: Any,
+    monkeypatch: pytest.MonkeyPatch,
+) -> None:
+    """Regression: POSIX root service (HOME=/root, workspace=/root/.octop/agents/<id>) must not 403 on workspace/tree."""
+    from types import SimpleNamespace
+
+    from octop.infra.gateway.media import backend_files
+    from octop.infra.utils import host_dirs
+    from octop.infra.utils.paths import PathLayout
+
+    c, srv, admin_auth, aid = env_with_agent
+    assert srv.app_runtime is not None
+
+    root_home = Path("/root")
+    root_octop = root_home / ".octop"
+    root_ws = root_octop / "agents" / aid
+
+    class _FakeRootWorkspace:
+        workspace_dir = root_ws
+
+        async def als(self, path: str) -> Any:
+            assert path == "."
+            return SimpleNamespace(
+                entries=[
+                    SimpleNamespace(
+                        path="/report.txt",
+                        is_dir=False,
+                        size=5,
+                        modified_at="2026-12-08T00:00:00Z",
+                    )
+                ]
+            )
+
+        async def adownload_bytes(self, path: str) -> bytes | None:
+            if path in {
+                "report.txt",
+                "outbound/report.txt",
+                str(root_ws / "outbound" / "report.txt"),
+            }:
+                return b"hello"
+            return None
+
+    fake_ws = _FakeRootWorkspace()
+    fake_agent = SimpleNamespace(workspace=fake_ws)
+    monkeypatch.setenv("HOME", str(root_home))
+    monkeypatch.setenv("OCTOP_HOME", str(root_octop))
+    monkeypatch.setattr(host_dirs, "host_home_dir", lambda: root_home)
+    monkeypatch.setattr(backend_files, "host_home_dir", lambda: root_home)
+    monkeypatch.setattr(
+        "octop.api.routers.workspace._server_paths_layout",
+        lambda _srv: PathLayout(root_octop),
+    )
+    monkeypatch.setattr(srv.app_runtime.agent_registry, "get_agent", lambda _aid: fake_agent)
+    monkeypatch.setattr(srv.app_runtime.agent_registry, "workspace_for_agent", lambda _aid: fake_ws)
+    monkeypatch.setattr(
+        srv.app_runtime.agent_registry,
+        "resolve_workspace_dir",
+        lambda _aid, persist_if_missing=False: root_ws,
+    )
+
+    tree = await c.get(
+        f"/api/agents/{aid}/workspace/tree",
+        params={"path": "/", "from_workspace": "true"},
+        headers=admin_auth,
+    )
+    assert tree.status_code == 200, tree.text
+    assert [row["path"] for row in tree.json()] == ["report.txt"]
+
+    for ok_path in ("outbound/report.txt", str(root_ws / "outbound" / "report.txt")):
+        dl = await c.get(
+            f"/api/agents/{aid}/workspace/download",
+            params={"path": ok_path},
+            headers=admin_auth,
+        )
+        assert dl.status_code == 200, dl.text
+        assert dl.content == b"hello"
+
+    # Control plane and outside /root secrets stay denied.
+    for denied_path in ("/root/.octop/octop.db", "/root/.ssh/id_rsa"):
+        denied = await c.get(
+            f"/api/agents/{aid}/workspace/download",
+            params={"path": denied_path},
+            headers=admin_auth,
+        )
+        assert denied.status_code == 403, denied.text

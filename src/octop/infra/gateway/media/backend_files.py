@@ -36,6 +36,7 @@ from octop.infra.agents.workspace.dir import (
 from octop.infra.gateway.media.attachment_hints import is_preview_media_type
 from octop.infra.gateway.media.constants import OUTBOUND_DIR
 from octop.infra.utils.browser_media import legacy_harness_screenshots_dir
+from octop.infra.utils.host_dirs import host_home_dir, is_within_host_home
 
 if TYPE_CHECKING:
     from octop_harness.backends.workspace import BackendWorkspace
@@ -241,6 +242,16 @@ def is_previewable_mime(mime: str) -> bool:
     return is_preview_media_type(mime)
 
 
+def _is_denied_posix_root_home(norm: str, resolved: Path) -> bool:
+    """Deny ``/root`` unless the OS process home itself encompasses it (``HOME=/root``)."""
+    if norm != "/root" and not norm.startswith(_DENIED_ROOT_HOME_PREFIX):
+        return False
+    home = host_home_dir()
+    if home == Path(home.anchor):
+        return True
+    return not is_within_host_home(resolved, home=home)
+
+
 def _is_denied_os_path(resolved: Path) -> bool:
     norm = os.fspath(resolved).replace("\\", "/").lower()
     if _contains_denied_browser_home(norm):
@@ -248,6 +259,8 @@ def _is_denied_os_path(resolved: Path) -> bool:
     if resolved == Path(resolved.anchor):
         return True
     if any(norm.startswith(prefix) for prefix in _DENIED_HOST_DOWNLOAD_PREFIXES):
+        return True
+    if _is_denied_posix_root_home(norm, resolved):
         return True
     return (
         len(norm) >= 2
@@ -369,9 +382,9 @@ _DENIED_HOST_DOWNLOAD_PREFIXES = (
     "/proc/",
     "/sys/",
     "/dev/",
-    "/root/",
     "/private/etc/",
 )
+_DENIED_ROOT_HOME_PREFIX = "/root/"
 _DENIED_WIN_DOWNLOAD_PREFIXES = (
     "c:/windows/",
     "c:/program files/",
