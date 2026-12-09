@@ -1076,11 +1076,10 @@ class AgentManager:
                     self._repos.user_policy_repo.get(spec.user_id, POLICY_WORKSPACE_ROOT_DIR)
                 )
                 if allowed_workspace_root is None:
-                    if not self._user_is_admin(spec.user_id):
-                        # Without an admin-configured workspace_root_dir policy, ignore
-                        # any request-supplied workspace_dir for non-admin accounts and
-                        # use the server-assigned directory for this agent.
-                        config.pop("workspace_dir", None)
+                    # Without an admin-configured workspace_root_dir policy, ignore
+                    # any request-supplied workspace_dir and use the server-assigned
+                    # directory for this agent.
+                    config.pop("workspace_dir", None)
                 else:
                     raise_if_workspace_dir_outside_user_root(
                         self._repos.user_policy_repo,
@@ -4078,10 +4077,7 @@ class AgentManager:
     def _user_is_admin(self, user_id: int | None) -> bool:
         if user_id is None or user_id <= 0:
             return False
-        user_repo = getattr(self._repos, "user_repo", None)
-        if user_repo is None:
-            return False
-        user = user_repo.get(user_id)
+        user = self._repos.user_repo.get(user_id)
         return user is not None and user.role == "admin"
 
     def model_ref_allowed_for_user(self, user_id: int, model_ref: str | None) -> bool:

@@ -443,10 +443,9 @@ def is_authorized_workspace_root(
     paths: PathLayout | None = None,
     agent_id: str | None = None,
     allowed_root: str | None = None,
-    owner_is_admin: bool = False,
     storage_backend_repo: Any | None = None,
 ) -> bool:
-    """True when *workspace* satisfies the server-assigned, admin, or user-root policy.
+    """True when *workspace* satisfies the server-assigned or user-root policy.
 
     * Unconditionally rejects control-plane roots/ancestors, OS system roots,
       and other agents' managed directories via :func:`assert_safe_workspace_dir`.
@@ -454,11 +453,9 @@ def is_authorized_workspace_root(
       (``{OCTOP_HOME}/agents/<id>``, ``{OCTOP_HOME}/workspaces/<id>``, or a
       scoped backend's ``{root_dir}/.octop/workspaces/<id>`` whose ``root_dir``
       is itself safe and within *allowed_root* when configured).
-    * When *allowed_root* is set (an explicit ``workspace_root_dir`` policy),
+    * When *allowed_root* is set (the owner's ``workspace_root_dir`` policy),
       also allows any safe directory resolving inside *allowed_root*.
-    * When *owner_is_admin* is true and no explicit *allowed_root* policy is
-      configured, allows any safe custom directory selected by the admin.
-    * Rejects everything else (e.g. legacy non-admin DB rows pointing to ``/tmp``,
+    * Rejects everything else (e.g. legacy DB rows pointing to ``/tmp``,
       ``/var``, or another user's home directory).
     """
     raw = os.fspath(workspace).strip()
@@ -520,7 +517,7 @@ def is_authorized_workspace_root(
         except (OSError, ValueError):
             return False
 
-    return owner_is_admin
+    return False
 
 
 def assert_authorized_workspace_root(
@@ -530,7 +527,6 @@ def assert_authorized_workspace_root(
     paths: PathLayout | None = None,
     agent_id: str | None = None,
     allowed_root: str | None = None,
-    owner_is_admin: bool = False,
     storage_backend_repo: Any | None = None,
 ) -> None:
     """Raise ``FORBIDDEN`` when *workspace* violates workspace-root confinement."""
@@ -540,7 +536,6 @@ def assert_authorized_workspace_root(
         paths=paths,
         agent_id=agent_id,
         allowed_root=allowed_root,
-        owner_is_admin=owner_is_admin,
         storage_backend_repo=storage_backend_repo,
     ):
         raise OctopError(ErrorCode.FORBIDDEN, "workspace_dir not allowed")

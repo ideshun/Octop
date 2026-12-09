@@ -73,17 +73,14 @@ async def test_team_workspace_dir_on_host_root(
     alpha = await _expert(c, auth, "alpha-ws")
     beta = await _expert(c, auth, "beta-ws")
 
-    # Non-admin without workspace_root_dir policy: requested workspace_dir is ignored.
-    user_auth = await create_user(c, auth, username="non_admin_team_ws")
-    u_alpha = await _expert(c, user_auth, "u-alpha-ws")
-    u_beta = await _expert(c, user_auth, "u-beta-ws")
+    # Without workspace_root_dir policy, requested workspace_dir is ignored.
     ignored = tmp_path / "team-ignored-ws"
     unassigned = await c.post(
         "/api/teams",
-        headers=user_auth,
+        headers=auth,
         json={
             "name": "squad-no-policy",
-            "member_ids": [u_alpha, u_beta],
+            "member_ids": [alpha, beta],
             "config": {
                 "backend": {"type": "filesystem", "virtual_mode": True, "root_dir": "/"},
                 "workspace_dir": str(ignored),
@@ -92,31 +89,11 @@ async def test_team_workspace_dir_on_host_root(
     )
     assert unassigned.status_code == 200, unassigned.text
     unassigned_id = unassigned.json()["agent_id"]
-    unassigned_detail = (await c.get(f"/api/agents/{unassigned_id}", headers=user_auth)).json()
+    unassigned_detail = (await c.get(f"/api/agents/{unassigned_id}", headers=auth)).json()
     assert unassigned_detail["config"]["workspace_dir"] == str(
         (home / "agents" / unassigned_id).resolve()
     )
     assert not ignored.exists()
-
-    # Admin without workspace_root_dir policy: chosen workspace_dir is kept.
-    admin_picked = tmp_path / "team-admin-picked-ws"
-    admin_created = await c.post(
-        "/api/teams",
-        headers=auth,
-        json={
-            "name": "squad-admin-no-policy",
-            "member_ids": [alpha, beta],
-            "config": {
-                "backend": {"type": "filesystem", "virtual_mode": True, "root_dir": "/"},
-                "workspace_dir": str(admin_picked),
-            },
-        },
-    )
-    assert admin_created.status_code == 200, admin_created.text
-    admin_team_id = admin_created.json()["agent_id"]
-    admin_detail = (await c.get(f"/api/agents/{admin_team_id}", headers=auth)).json()
-    assert admin_detail["config"]["workspace_dir"] == str(admin_picked)
-    assert admin_picked.is_dir()
 
     # With workspace_root_dir policy set, a chosen workspace_dir inside the root is kept and pinned.
     me = (await c.get("/api/auth/me", headers=auth)).json()

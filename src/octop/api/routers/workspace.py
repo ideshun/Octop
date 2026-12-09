@@ -127,16 +127,13 @@ def _server_control_plane_roots(server: Any) -> tuple[Path, ...]:
 def _agent_workspace_guard_context(
     server: Any,
     agent_id: str,
-) -> tuple[dict[str, Any] | None, str | None, PathLayout | None, Any | None, bool]:
-    """Return ``(cfg, allowed_root, paths, storage_backend_repo, owner_is_admin)``."""
+) -> tuple[dict[str, Any] | None, str | None, PathLayout | None, Any | None]:
+    """Return ``(cfg, allowed_root, paths, storage_backend_repo)`` for *agent_id*."""
     paths = _server_paths_layout(server)
     services = getattr(server, "services", None)
     repos = getattr(services, "repos", None) if services is not None else None
     policy_repo = getattr(services, "user_policy_repo", None) or (
         getattr(repos, "user_policy_repo", None) if repos is not None else None
-    )
-    user_repo = getattr(services, "user_repo", None) or (
-        getattr(repos, "user_repo", None) if repos is not None else None
     )
     storage_backend_repo = getattr(services, "storage_backend_repo", None) or (
         getattr(repos, "storage_backend_repo", None) if repos is not None else None
@@ -157,19 +154,12 @@ def _agent_workspace_guard_context(
                 cfg = raw_cfg
 
     allowed_root: str | None = None
-    owner_is_admin = False
     owner_user_id = getattr(row, "user_id", None) if row is not None else None
-    if owner_user_id is not None:
-        if policy_repo is not None:
-            allowed_root = effective_workspace_root_dir(
-                policy_repo.get(int(owner_user_id), POLICY_WORKSPACE_ROOT_DIR)
-            )
-        if user_repo is not None:
-            get_user = getattr(user_repo, "get", None)
-            if callable(get_user):
-                owner_row = get_user(int(owner_user_id))
-                owner_is_admin = getattr(owner_row, "role", None) == "admin"
-    return cfg, allowed_root, paths, storage_backend_repo, owner_is_admin
+    if owner_user_id is not None and policy_repo is not None:
+        allowed_root = effective_workspace_root_dir(
+            policy_repo.get(int(owner_user_id), POLICY_WORKSPACE_ROOT_DIR)
+        )
+    return cfg, allowed_root, paths, storage_backend_repo
 
 
 def _effective_host_workspace(server: Any, agent_id: str, fallback: Path) -> Path:
@@ -189,7 +179,7 @@ def _effective_host_workspace(server: Any, agent_id: str, fallback: Path) -> Pat
 def _guard_workspace_root(*, server: Any, agent_id: str, ws: Any) -> Path:
     """Ensure the agent's workspace root itself satisfies workspace-root policy."""
     host_ws = _effective_host_workspace(server, agent_id, ws.workspace_dir)
-    cfg, allowed_root, paths, storage_backend_repo, owner_is_admin = _agent_workspace_guard_context(
+    cfg, allowed_root, paths, storage_backend_repo = _agent_workspace_guard_context(
         server, agent_id
     )
     assert_authorized_workspace_root(
@@ -198,7 +188,6 @@ def _guard_workspace_root(*, server: Any, agent_id: str, ws: Any) -> Path:
         paths=paths,
         agent_id=agent_id,
         allowed_root=allowed_root,
-        owner_is_admin=owner_is_admin,
         storage_backend_repo=storage_backend_repo,
     )
     return host_ws

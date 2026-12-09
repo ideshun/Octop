@@ -280,30 +280,3 @@ def test_is_authorized_workspace_root_rejects_symlinked_agent_dir(tmp_path: Path
     swapped.symlink_to(outside)
 
     assert not is_authorized_workspace_root(swapped, {}, paths=paths, agent_id="agentA")
-
-
-def test_is_authorized_workspace_root_allows_safe_custom_dir_for_admin(tmp_path: Path) -> None:
-    octop_root = tmp_path / "home" / ".octop"
-    octop_root.mkdir(parents=True)
-    paths = PathLayout(octop_root)
-    custom_project = tmp_path / "projects" / "repo"
-    custom_project.mkdir(parents=True)
-
-    # Admin without workspace_root_dir policy can access any safe custom directory.
-    assert is_authorized_workspace_root(
-        custom_project, {}, paths=paths, agent_id="agentA", owner_is_admin=True
-    )
-    assert_authorized_workspace_root(
-        custom_project, {}, paths=paths, agent_id="agentA", owner_is_admin=True
-    )
-
-    # Control-plane paths and filesystem root remain blocked even for admin.
-    for blocked in (
-        octop_root,
-        octop_root.parent,
-        octop_root / "agents" / "agentB",
-        Path(custom_project.anchor),
-    ):
-        assert not is_authorized_workspace_root(
-            blocked, {}, paths=paths, agent_id="agentA", owner_is_admin=True
-        )
