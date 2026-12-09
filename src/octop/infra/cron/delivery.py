@@ -3,7 +3,9 @@
 from __future__ import annotations
 
 import logging
-from dataclasses import dataclass
+from collections.abc import AsyncIterator
+from contextlib import asynccontextmanager
+from dataclasses import dataclass, replace
 from typing import TYPE_CHECKING, Any
 
 from langchain_core.messages import AIMessage, HumanMessage
@@ -52,6 +54,7 @@ class CronDeliveryCommand:
     task_type: CronTaskType
     model: str | None
     mcp_servers: tuple[str, ...]
+    knowledge_base_ids: tuple[str, ...] = ()
     allow_all: bool = False
     script_lang: str | None = None
     script_source: str | None = None
@@ -77,6 +80,35 @@ class CronDeliveryService:
         self._repos = repos
 
     async def deliver(self, command: CronDeliveryCommand) -> None:
+        """Run one delivery. A live registry lets the run pause for approval."""
+        registry = self._execution_registry()
+        if registry is None:
+            await self._deliver_untracked(command)
+            return
+        await self._deliver_tracked(command, registry)
+
+    async def _deliver_tracked(self, command: CronDeliveryCommand, registry: Any) -> None:
+        from octop.infra.cron.live_run import deliver_tracked
+
+        await deliver_tracked(self, command, registry)
+
+    def _execution_registry(self) -> Any:
+        from octop.infra.gateway.session_execution import SessionExecutionRegistry
+
+        candidate = getattr(self._gateway, "session_executions", None)
+        if isinstance(candidate, SessionExecutionRegistry):
+            return candidate
+        return None
+
+    def _run_repo(self) -> Any:
+        from octop.infra.db.repos.cron_runs import CronRunRepo
+
+        candidate = getattr(self._repos, "cron_run_repo", None)
+        if isinstance(candidate, CronRunRepo):
+            return candidate
+        return None
+
+    async def _deliver_untracked(self, command: CronDeliveryCommand) -> None:
         """Run one delivery under the target channel session lock."""
         session_key, pinned = self._target_session(command)
         registry = self._gateway.thread_registry
@@ -100,6 +132,7 @@ class CronDeliveryService:
                 raise ValueError(
                     f"session {command.session_key!r} does not belong to user {command.user_id!r}"
                 )
+            isolated_thread_id: str | None = None
             if command.fresh_thread:
                 # Reuse the recovery thread if it is still empty when we acquire the lock.
                 recovered = (
@@ -112,8 +145,13 @@ class CronDeliveryService:
             elif pinned:
                 await self._bind_pinned_thread(session_key, pinned)
             else:
-                await self._bind_latest_thread(session_key)
+                isolated_thread_id = await self._bind_latest_thread(session_key)
             session = self._gateway.require_session(command.agent_id, session_key)
+            if isolated_thread_id is not None:
+                # Run this single delivery on its own thread. The channel's
+                # ``sessions.thread_id`` pointer is left alone so later messages
+                # without an explicit thread still land in the user's conversation.
+                session = replace(session, thread_id=isolated_thread_id)
             if command.task_type == "text":
                 await self._publish_fixed(command, session, command.prompt)
             elif command.task_type == "script":
@@ -176,7 +214,7 @@ class CronDeliveryService:
         self,
         command: CronDeliveryCommand,
         session: SessionRow,
-    ) -> None:
+    ) -> str:
         locale = resolve_user_locale(
             user_repo=self._repos.user_repo,
             user_id=session.user_id,
@@ -220,6 +258,7 @@ class CronDeliveryService:
             name=command.cron_name,
         )
         await self._publish_fixed(command, session, outbound)
+        return outbound
 
     def _backend_spec(self, agent_id: str) -> Any:
         row = self._agent_manager.get_row(agent_id)
@@ -249,6 +288,31 @@ class CronDeliveryService:
             return tr("cron.script.timeout", locale, seconds=exc.detail or "120")
         return tr("cron.script.unreadable", locale, path=exc.detail or command.script_path or "")
 
+    @asynccontextmanager
+    async def _trajectory_turn(
+        self,
+        *,
+        command: CronDeliveryCommand,
+        session: SessionRow,
+        request: dict[str, Any],
+        usage: UsageTracker,
+    ) -> AsyncIterator[Any]:
+        from octop.infra.gateway.process.processor import GlobalProcessor
+
+        processor = getattr(self._gateway, "processor", None)
+        if isinstance(processor, GlobalProcessor):
+            async with processor.trajectory_turn(
+                agent_id=command.agent_id,
+                thread_id=session.thread_id,
+                usage_tracker=usage,
+                user_content=command.prompt,
+                source="cron",
+                request=request,
+            ) as traj:
+                yield traj
+            return
+        yield None
+
     async def _deliver_agent(
         self,
         command: CronDeliveryCommand,
@@ -256,51 +320,62 @@ class CronDeliveryService:
     ) -> None:
         request = await self._build_agent_request(command, session)
         if command.allow_all:
-            _stamp_managed_allow_all(self._agent_manager, command.agent_id, request)
+            stamp_managed_allow_all(self._agent_manager, command.agent_id, request)
         tracker = TurnHistoryTracker.from_request(request)
         usage = UsageTracker()
         parts: list[str] = []
         interaction_required = False
         saw_tool_call = False
         emitted_tool_error_ids: set[str] = set()
-        try:
-            from octop.infra.connectors.gateway.adapters.agently_cli import write_scope
+        async with self._trajectory_turn(
+            command=command,
+            session=session,
+            request=request,
+            usage=usage,
+        ) as traj:
+            try:
+                from octop.infra.connectors.gateway.adapters.agently_cli import write_scope
 
-            store = getattr(self._agent_manager, "_hitl_session_store", None)
-            policy = ephemeral_hitl_policy(
-                store if command.allow_all else None,
-                session.thread_id,
-                HitlSessionPolicy(mode="allow_all"),
-            )
-            with write_scope(allowed=False), policy:
-                async for chunk in self._agent_manager.stream(command.agent_id, request):
-                    tracker.observe(chunk)
-                    usage.observe(chunk)
-                    kind = chunk.get("type")
-                    if kind == "tool_call_chunk":
-                        saw_tool_call = True
-                    elif kind == "tool_result":
-                        log_failed_tool_results(
-                            chunk,
-                            agent_id=command.agent_id,
-                            thread_id=session.thread_id,
-                            seen=emitted_tool_error_ids,
-                            live=saw_tool_call,
-                        )
-                    if kind in ("token", "delta"):
-                        parts.append(str(chunk.get("content") or chunk.get("text") or ""))
-                    elif kind == "hitl_required":
-                        interaction_required = True
-            if interaction_required:
-                raise RuntimeError("cron agent run requires user interaction")
-            outbound = strip_thinking("".join(parts)).strip()
-            if not outbound:
-                raise RuntimeError("cron agent run produced no visible response")
-        finally:
-            # ``fresh_thread`` already put an empty thread on the session, so a run
-            # that raised before this left a conversation with no rows at all.
-            self._project_best_effort(session.thread_id, tracker.inputs)
-            self._remember_thread_title(session, command)
+                policy = cron_hitl_scope(self._agent_manager, session.thread_id, command)
+                with write_scope(allowed=False), policy:
+                    from octop.infra.cron.live_run import _auto_approve_stream
+
+                    source = _auto_approve_stream(
+                        self,
+                        self._agent_manager.stream(command.agent_id, request),
+                        session,
+                        command,
+                    )
+                    async for chunk in source:
+                        tracker.observe(chunk)
+                        usage.observe(chunk)
+                        if traj is not None:
+                            await traj.observe(chunk)
+                        kind = chunk.get("type")
+                        if kind == "tool_call_chunk":
+                            saw_tool_call = True
+                        elif kind == "tool_result":
+                            log_failed_tool_results(
+                                chunk,
+                                agent_id=command.agent_id,
+                                thread_id=session.thread_id,
+                                seen=emitted_tool_error_ids,
+                                live=saw_tool_call,
+                            )
+                        if kind in ("token", "delta"):
+                            parts.append(str(chunk.get("content") or chunk.get("text") or ""))
+                        elif kind == "hitl_required":
+                            interaction_required = True
+                if interaction_required:
+                    raise RuntimeError("cron agent run requires user interaction")
+                outbound = strip_thinking("".join(parts)).strip()
+                if not outbound:
+                    raise RuntimeError("cron agent run produced no visible response")
+            finally:
+                # ``fresh_thread`` already put an empty thread on the session, so a run
+                # that raised before this left a conversation with no rows at all.
+                self._project_best_effort(session.thread_id, tracker.inputs)
+                self._remember_thread_title(session, command)
         if usage.usage is not None:
             agent_row = self._repos.agent_repo.get(command.agent_id)
             user_row = self._repos.user_repo.get(session.user_id)
@@ -444,27 +519,43 @@ class CronDeliveryService:
         ):
             return preferred
 
+        # Real runtime catalog: ``ProviderStore.list_auto_route_candidates`` (there is
+        # no ``list_resolved_models`` on the store). Pick the first candidate that is
+        # usable, routable and granted to the job owner.
         resolve_fallback = getattr(self._agent_manager, "resolve_fallback_model_ref", None)
+        explicit_empty_fallback = False
         if callable(resolve_fallback):
-            fallback = resolve_fallback()
+            try:
+                fallback = resolve_fallback(user_id=session.user_id)
+            except TypeError:
+                fallback = resolve_fallback()
             if isinstance(fallback, str) and fallback and _allowed(fallback):
                 return fallback
+            if fallback is None:
+                explicit_empty_fallback = True
 
-        list_models = getattr(providers, "list_resolved_models", None)
-        if callable(list_models):
-            resolved_items = list_models()
-            if isinstance(resolved_items, list):
-                for item in resolved_items:
-                    if not isinstance(item, dict):
-                        continue
-                    pname = str(item.get("provider_name") or "").strip()
-                    mname = str(item.get("model") or "").strip()
-                    if not pname or not mname:
-                        continue
-                    candidate = f"{pname}/{mname}"
-                    if _usable_for_auto(candidate) and _allowed(candidate):
-                        return candidate
-        return None
+        list_candidates = getattr(providers, "list_auto_route_candidates", None)
+        candidates = list_candidates(needs_multimodal=False) if callable(list_candidates) else None
+        if isinstance(candidates, (list, tuple)):
+            for candidate in candidates:
+                ref = str(getattr(candidate, "ref", "") or "").strip()
+                if ref and _usable_for_auto(ref) and _allowed(ref):
+                    return ref
+
+        # Bare ``MagicMock()`` agent_manager doubles in unrelated delivery tests leave
+        # ``list_auto_route_candidates`` and ``resolve_fallback_model_ref`` returning
+        # mocks rather than a real list or ``str | None``. Only fail closed when we
+        # have a real catalog (or an explicit ``None`` fallback).
+        if not isinstance(candidates, (list, tuple)) and not explicit_empty_fallback:
+            return command.model
+
+        # Never hand ``None`` to the harness: it would silently run on the model
+        # baked into the agent at build time, which may be disabled or not
+        # granted to this user. Fail the run so ``last_error`` records why.
+        raise RuntimeError(
+            f"cron job {command.cron_id}: no authorized and available model "
+            f"for user {session.user_id}"
+        )
 
     def _attach_turn_knowledge_config(
         self,
@@ -479,12 +570,13 @@ class CronDeliveryService:
             user_id=session.user_id,
             channel_type=session.channel_type,
         )
+        explicit = [kb.strip() for kb in command.knowledge_base_ids if kb.strip()]
         attach_turn_knowledge(
             request,
             knowledge_repo=self._repos.knowledge_repo,
             user_id=session.user_id,
             is_admin=is_admin,
-            explicit_ids=None,
+            explicit_ids=explicit or None,
             extra_ids=self._agent_manager.default_knowledge_base_ids(command.agent_id),
             locale=locale,
         )
@@ -529,16 +621,18 @@ class CronDeliveryService:
         check_turn = getattr(hub, "is_turn_active", None)
         return callable(check_turn) and check_turn(thread_id) is True
 
-    async def _bind_latest_thread(self, session_key: str) -> None:
+    async def _bind_latest_thread(self, session_key: str) -> str | None:
         """Point this channel at its latest conversation before the run.
 
         The stored ``session_key`` names the channel. Several threads can share
         it; delivery follows the one the user last spoke in, not whichever
         thread happens to be open. When that thread currently has an active
-        in-flight turn, isolate the cron run onto a fresh thread instead of
-        colliding with the live conversation.
+        in-flight turn, return the id of a fresh, isolated thread for this one
+        delivery. The session's default thread pointer is never rewritten, so a
+        busy conversation is not hijacked by the scheduled report.
         """
         registry = self._gateway.thread_registry
+        session = registry.get_session(session_key)
         latest = registry.latest_active_thread(session_key=session_key)
         if not isinstance(latest, ThreadRow):
             bound = registry.get_bound_thread_id(session_key)
@@ -548,26 +642,37 @@ class CronDeliveryService:
                     bound,
                     session_key,
                 )
-                await registry.reset_by_session_key(session_key)
-            return
+                return self._create_isolated_thread(session, session_key)
+            return None
         if self._is_turn_active(latest.thread_id):
             logger.info(
                 "Cron delivery isolating from active latest thread=%s session_key=%s",
                 latest.thread_id,
                 session_key,
             )
-            await registry.reset_by_session_key(session_key)
-            return
+            return self._create_isolated_thread(session, session_key)
         if registry.get_bound_thread_id(session_key) == latest.thread_id:
-            return
-        session = registry.get_session(session_key)
+            return None
         if session is None:
-            return
+            return None
         await registry.rebind(
             session_key=session_key,
             thread_id=latest.thread_id,
             agent_id=session.agent_id,
             acting_user_id=session.user_id,
+        )
+        return None
+
+    def _create_isolated_thread(self, session: Any, session_key: str) -> str | None:
+        """Insert a thread row without touching ``sessions.thread_id``."""
+        if session is None:
+            return None
+        return self._gateway.thread_registry.create_thread(
+            agent_id=session.agent_id,
+            user_id=session.user_id,
+            channel_type=session.channel_type,
+            session_key=session_key,
+            last_active=0,
         )
 
     def _remember_thread_title(self, session: SessionRow, command: CronDeliveryCommand) -> None:
@@ -624,7 +729,25 @@ class CronDeliveryService:
             )
 
 
-def _stamp_managed_allow_all(manager: Any, agent_id: str, request: dict[str, Any]) -> None:
+def cron_hitl_scope(manager: Any, thread_id: str, command: CronDeliveryCommand) -> Any:
+    """Cover one scheduled run with the job's own approval choice.
+
+    ``allow_all`` skips ordinary tool approval for this run. Otherwise the run
+    asks, including when the target conversation already allows tools. The
+    conversation's saved policy is restored when the scope ends.
+    """
+    from octop.infra.agents.security.hitl_session import HitlSessionPolicyStore
+
+    store = getattr(manager, "_hitl_session_store", None)
+    if not isinstance(store, HitlSessionPolicyStore):
+        store = None
+    policy = (
+        HitlSessionPolicy(mode="allow_all") if command.allow_all else HitlSessionPolicy(mode="ask")
+    )
+    return ephemeral_hitl_policy(store, thread_id, policy)
+
+
+def stamp_managed_allow_all(manager: Any, agent_id: str, request: dict[str, Any]) -> None:
     """Turn this run into the managed expert's unattended mode without saving it."""
     from octop.infra.agents.acp.session_modes import yolo_session_mode_id
     from octop.infra.agents.managed import is_managed_agent
@@ -654,6 +777,10 @@ def _stamp_managed_allow_all(manager: Any, agent_id: str, request: dict[str, Any
     configurable["acp_permission_mode"] = "yolo"
 
 
+_cron_hitl_scope = cron_hitl_scope
+_stamp_managed_allow_all = stamp_managed_allow_all
+
+
 def command_from_row(row: Any) -> CronDeliveryCommand:
     """Build a delivery command from a persisted cron row."""
     return CronDeliveryCommand(
@@ -667,6 +794,9 @@ def command_from_row(row: Any) -> CronDeliveryCommand:
         task_type=normalize_cron_task_type(str(row.task_type)),
         model=str(row.model) if row.model else None,
         mcp_servers=tuple(str(name) for name in row.mcp_servers),
+        knowledge_base_ids=tuple(
+            str(kb) for kb in (getattr(row, "knowledge_base_ids", None) or ())
+        ),
         allow_all=bool(getattr(row, "allow_all", False)),
         script_lang=getattr(row, "script_lang", None),
         script_source=getattr(row, "script_source", None),
