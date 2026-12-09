@@ -4078,7 +4078,10 @@ class AgentManager:
     def _user_is_admin(self, user_id: int | None) -> bool:
         if user_id is None or user_id <= 0:
             return False
-        user = self._repos.user_repo.get(user_id)
+        user_repo = getattr(self._repos, "user_repo", None)
+        if user_repo is None:
+            return False
+        user = user_repo.get(user_id)
         return user is not None and user.role == "admin"
 
     def model_ref_allowed_for_user(self, user_id: int, model_ref: str | None) -> bool:
