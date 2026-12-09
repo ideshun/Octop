@@ -494,15 +494,6 @@ async def managed_mcp_specs(
         restrict_shared_assets=team_restrict,
     )
     if send_enabled and workspace_note is None:
-        from octop.infra.agents.security.shared_asset_guard import (  # noqa: PLC0415
-            is_shared_non_owner_user,
-        )
-
-        restrict_shared = is_shared_non_owner_user(
-            user_id,
-            owner_user_id=getattr(stored, "user_id", None),
-            user_repo=getattr(getattr(manager, "_repos", None), "user_repo", None),
-        )
         _attach(
             specs,
             _FILES_NAME,

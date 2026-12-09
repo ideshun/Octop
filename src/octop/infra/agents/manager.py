@@ -3023,28 +3023,6 @@ class AgentManager:
                 ]:
                     del self._mcp_tool_cache[cache_key]
 
-    def _invalidate_mcp_cache_for_agent(self, row: AgentRow | None) -> None:
-        """Drop custom MCP tool cache entries reachable by *row* during agent reload."""
-        if row is None or not isinstance(row.user_id, int):
-            self.invalidate_mcp_tool_cache(None)
-            return
-        self.invalidate_mcp_tool_cache(row.user_id)
-        raw_servers = self.default_mcp_servers(row.agent_id)
-        if not raw_servers:
-            return
-        short_names: set[str] = set()
-        for name in raw_servers:
-            text = str(name).strip()
-            if not text:
-                continue
-            short_names.add(text)
-            if ":" in text:
-                short_names.add(text.rsplit(":", 1)[-1])
-        for cache_key in [k for k in self._mcp_tool_cache if k[1] in short_names]:
-            del self._mcp_tool_cache[cache_key]
-        for lock_key in [k for k in self._mcp_tool_cache_locks if k[1] in short_names]:
-            del self._mcp_tool_cache_locks[lock_key]
-
     def mcp_server_labels_for_user(self, user_id: int) -> dict[str, str]:
         labels: dict[str, str] = {}
         for inst in self._connector_svc.list_instances_for_api(user_id):

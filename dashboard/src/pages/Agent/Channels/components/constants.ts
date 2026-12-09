@@ -277,7 +277,10 @@ export const WHATSAPP_BRIDGE_ONLY_FIELDS = new Set<string>([
 ]);
 
 export const DEFAULT_QQ_GROUP_CONTEXT_CONFIG: QqGroupContextConfig = {
-  ...(channelCatalog.qqGroup as QqGroupContextConfig),
+  ...(channelCatalog.qqGroup as Omit<
+    QqGroupContextConfig,
+    "social_trigger_enabled"
+  >),
   social_trigger_enabled: true,
 };
 
