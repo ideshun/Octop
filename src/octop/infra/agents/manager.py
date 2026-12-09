@@ -1076,10 +1076,11 @@ class AgentManager:
                     self._repos.user_policy_repo.get(spec.user_id, POLICY_WORKSPACE_ROOT_DIR)
                 )
                 if allowed_workspace_root is None:
-                    # Without an admin-configured workspace_root_dir policy, ignore
-                    # any request-supplied workspace_dir and use the server-assigned
-                    # directory for this agent.
-                    config.pop("workspace_dir", None)
+                    if not self._user_is_admin(spec.user_id):
+                        # Without an admin-configured workspace_root_dir policy, ignore
+                        # any request-supplied workspace_dir for non-admin accounts and
+                        # use the server-assigned directory for this agent.
+                        config.pop("workspace_dir", None)
                 else:
                     raise_if_workspace_dir_outside_user_root(
                         self._repos.user_policy_repo,
