@@ -294,6 +294,7 @@ def build_app(server: OctopServer) -> FastAPI:
         chat,
         cloud,
         codex_memory_review,
+        computer_use,
         connectors,
         cron,
         desktop,
@@ -327,6 +328,7 @@ def build_app(server: OctopServer) -> FastAPI:
         skills,
         slash,
         subagents,
+        tailscale,
         teams,
         terminal,
         text_assist,
@@ -436,10 +438,12 @@ def build_app(server: OctopServer) -> FastAPI:
             _RouterMount(update.router, "/api", ["update"]),
             _RouterMount(browser.router, "/api", ["browser"]),
             _RouterMount(desktop.router, "/api", ["desktop"]),
+            _RouterMount(computer_use.router, "/api", ["computer-use"]),
             _RouterMount(ollama_models.router, "/api", ["ollama"]),
             _RouterMount(onnx_models.router, "/api", ["onnx"]),
             _RouterMount(plugins.router, "/api", ["plugins"]),
             _RouterMount(extensions_router, "/api/extensions", ["extensions"]),
+            _RouterMount(tailscale.router, "/api", ["tailscale"]),
         ],
     )
 

@@ -4,6 +4,7 @@ import {
   builtinNavGroupLabelKey,
   isBuiltinNavGroupId,
   isExtensionNavKey,
+  isPluginAppNavKey,
 } from "./sidebarNav";
 
 export interface SidebarNavGroup {
@@ -36,6 +37,7 @@ export type SidebarNavItemZone =
   | { kind: "group"; groupId: string };
 
 const BUILTIN_ID_BY_LABEL: Record<string, string> = {
+  "nav.apps": "apps",
   "nav.settings": "settings",
   "nav.control": "control",
   "nav.admin": "admin",
@@ -123,9 +125,14 @@ export function editorFromCatalog(
   }
   for (const key of defaultKeyOrder(base)) {
     if (seen.has(key)) continue;
-    if (isExtensionNavKey(key)) {
+    if (isExtensionNavKey(key) || isPluginAppNavKey(key)) {
       const targetGroup = defaultGroupByKey.get(key) ?? null;
-      if (targetGroup && groupIds.has(targetGroup)) {
+      if (targetGroup) {
+        if (!groupIds.has(targetGroup)) {
+          groupIds.add(targetGroup);
+          groups.unshift({ id: targetGroup, name: null });
+          itemsByGroup[targetGroup] = [];
+        }
         itemsByGroup[targetGroup].push(key);
       } else {
         ungrouped.push(key);
@@ -166,7 +173,9 @@ export function preservedPlacements(
   const visible = new Set(catalogItems(sections).keys());
   return layout.items.filter(
     (item) =>
-      (NAV_KEY_SET.has(item.key) || isExtensionNavKey(item.key)) &&
+      (NAV_KEY_SET.has(item.key) ||
+        isExtensionNavKey(item.key) ||
+        isPluginAppNavKey(item.key)) &&
       !visible.has(item.key),
   );
 }

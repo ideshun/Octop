@@ -173,4 +173,41 @@ describe("sidebarNavLayout", () => {
     expect(editor.ungrouped).toEqual(["chat", "ext:board"]);
     expect(editor.hidden).toContain("ext:hidden-ext");
   });
+
+  it("places newly installed plugin apps into the apps group unless explicitly hidden", () => {
+    const sectionsWithApps = buildNavSections(adminUser, {
+      mobileEnabled: true,
+      pluginApps: [
+        {
+          key: "app:suite:kanban",
+          permission: "plugin_app:suite:kanban",
+          plugin_id: "suite",
+          app_id: "kanban",
+          name: "Kanban",
+          mode: "iframe",
+          entry: "ui/kanban/index.html",
+          entry_url: "/api/plugins/suite/ui/kanban/index.html",
+          asset_base_url: "/api/plugins/suite/ui/",
+        },
+        {
+          key: "app:suite:hidden",
+          permission: "plugin_app:suite:hidden",
+          plugin_id: "suite",
+          app_id: "hidden",
+          name: "Hidden",
+          mode: "iframe",
+          entry: "ui/hidden/index.html",
+          entry_url: "/api/plugins/suite/ui/hidden/index.html",
+          asset_base_url: "/api/plugins/suite/ui/",
+        },
+      ],
+    });
+    const saved = {
+      groups: [{ id: "settings" }],
+      items: [{ key: "chat" }, { key: "app:suite:hidden", hidden: true }],
+    };
+    const editor = editorFromCatalog(sectionsWithApps, saved);
+    expect(editor.itemsByGroup.apps).toEqual(["app:suite:kanban"]);
+    expect(editor.hidden).toContain("app:suite:hidden");
+  });
 });

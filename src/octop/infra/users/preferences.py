@@ -44,17 +44,22 @@ SIDEBAR_NAV_KEYS = frozenset(
         "admin-advanced",
     }
 )
-_BUILTIN_SIDEBAR_GROUP_IDS = frozenset({"settings", "control", "admin"})
+_BUILTIN_SIDEBAR_GROUP_IDS = frozenset({"apps", "settings", "control", "admin"})
 _CUSTOM_SIDEBAR_GROUP_ID = re.compile(r"^c_[a-z0-9]{8,32}$")
 _EXTENSION_SIDEBAR_NAV_KEY = re.compile(r"^ext:[a-z0-9][a-z0-9_-]{0,47}$")
+_PLUGIN_APP_SIDEBAR_NAV_KEY = re.compile(r"^app:[a-z0-9][a-z0-9_-]{0,63}:[a-z0-9][a-z0-9_-]{0,47}$")
 _MAX_SIDEBAR_GROUPS = 24
 _MAX_SIDEBAR_GROUP_NAME = 40
 MAX_BOOKMARK_TITLE_LEN = 80
 
 
 def is_valid_sidebar_nav_key(key: str) -> bool:
-    """True for a built-in nav key or a valid extension nav key (``ext:<slug>``)."""
-    return key in SIDEBAR_NAV_KEYS or _EXTENSION_SIDEBAR_NAV_KEY.fullmatch(key) is not None
+    """True for a built-in nav key, an extension nav key (``ext:<slug>``), or a plugin app nav key (``app:<plugin>:<app>``)."""
+    return (
+        key in SIDEBAR_NAV_KEYS
+        or _EXTENSION_SIDEBAR_NAV_KEY.fullmatch(key) is not None
+        or _PLUGIN_APP_SIDEBAR_NAV_KEY.fullmatch(key) is not None
+    )
 
 
 REASONING_MODES = frozenset({"auto", "enabled", "disabled"})

@@ -75,6 +75,8 @@ from octop.infra.connectors.wps_auth import (
     poll_wps_browser_login,
     start_wps_browser_login,
 )
+from octop.infra.control import computer_use_session
+from octop.infra.control.computer_use import COMPUTER_USE_CONNECTOR_KIND
 from octop.infra.db.repos.connectors import ConnectorRepo
 from octop.infra.errors import ErrorCode, OctopError
 from octop.infra.users.groups import (
@@ -1261,6 +1263,8 @@ async def patch_instance(
     assert inst is not None
     refreshed = repo.get(instance_id)
     assert refreshed is not None
+    if refreshed.kind == COMPUTER_USE_CONNECTOR_KIND and refreshed.status != "active":
+        await computer_use_session.close(instance_id)
     _schedule_connector_reload(
         server,
         refreshed.user_id,
@@ -1343,6 +1347,8 @@ async def delete_instance(
         GroupAccess(server.services.repos).clear(RESOURCE_CONNECTOR, instance_id)
     if cli_creds is not None:
         cleanup_creds_cli_dirs(inst.kind, cli_creds)
+    if inst.kind == COMPUTER_USE_CONNECTOR_KIND:
+        await computer_use_session.close(instance_id)
     _schedule_connector_reload(
         server,
         user_id,

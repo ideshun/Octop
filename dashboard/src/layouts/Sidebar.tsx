@@ -45,6 +45,8 @@ import {
   extensionsApi,
   type ExtensionNavItem,
 } from "../api/modules/extensions";
+import { pluginsApi, type PluginAppItem } from "../api/modules/plugins";
+import { PLUGINS_CHANGED_EVENT } from "../pages/Admin/Plugins/pluginsEvents";
 import { publicUrl } from "../utils/publicUrl";
 import {
   COLLAPSED_WIDTH,
@@ -452,10 +454,17 @@ export default function Sidebar({
   const [extensionNavItems, setExtensionNavItems] = useState<
     ExtensionNavItem[]
   >([]);
+  const [pluginApps, setPluginApps] = useState<PluginAppItem[]>([]);
   const locale = i18n.resolvedLanguage || i18n.language;
   const catalog = useMemo(
-    () => buildNavSections(user, { mobileEnabled, extensionNavItems, locale }),
-    [user, mobileEnabled, extensionNavItems, locale],
+    () =>
+      buildNavSections(user, {
+        mobileEnabled,
+        extensionNavItems,
+        pluginApps,
+        locale,
+      }),
+    [user, mobileEnabled, extensionNavItems, pluginApps, locale],
   );
   const [savedLayout, setSavedLayout] = useState<SidebarNavLayout | null>(null);
   const [customizerOpen, setCustomizerOpen] = useState(false);
@@ -473,6 +482,7 @@ export default function Sidebar({
   useEffect(() => {
     if (!user) {
       setExtensionNavItems([]);
+      setPluginApps([]);
       return;
     }
     let cancelled = false;
@@ -486,11 +496,24 @@ export default function Sidebar({
           /* extension nav is optional */
         });
     };
+    const loadPluginApps = () => {
+      void pluginsApi
+        .listApps()
+        .then((apps) => {
+          if (!cancelled) setPluginApps(apps);
+        })
+        .catch(() => {
+          /* plugin apps are optional */
+        });
+    };
     loadExtensionNav();
+    loadPluginApps();
     window.addEventListener(EXTENSION_NAV_UPDATED_EVENT, loadExtensionNav);
+    window.addEventListener(PLUGINS_CHANGED_EVENT, loadPluginApps);
     return () => {
       cancelled = true;
       window.removeEventListener(EXTENSION_NAV_UPDATED_EVENT, loadExtensionNav);
+      window.removeEventListener(PLUGINS_CHANGED_EVENT, loadPluginApps);
     };
   }, [user]);
 

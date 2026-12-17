@@ -31,9 +31,11 @@ import {
   Gauge,
   Globe,
   ClipboardList,
+  Radar,
 } from "lucide-react";
 import type { OctopUser } from "../api/modules/auth";
 import type { ExtensionNavItem } from "../api/modules/extensions";
+import type { PluginAppItem } from "../api/modules/plugins";
 import { navAllowed, userCan } from "../utils/permissions";
 
 export const EXPANDED_WIDTH = 220;
@@ -64,7 +66,7 @@ export interface NavItem {
   path: string;
   icon: ReactNode;
   labelKey: string;
-  /** Direct label for extension-contributed items; takes precedence over labelKey. */
+  /** Direct label for extension or plugin app items; takes precedence over labelKey. */
   label?: string;
   /** Navigate with full page load instead of SPA router (for standalone extension pages). */
   fullPage?: boolean;
@@ -72,9 +74,15 @@ export interface NavItem {
 }
 
 const EXTENSION_NAV_KEY_RE = /^ext:[a-z0-9][a-z0-9_-]{0,47}$/;
+const PLUGIN_APP_NAV_KEY_RE =
+  /^app:[a-z0-9][a-z0-9_-]{0,63}:[a-z0-9][a-z0-9_-]{0,47}$/;
 
 export function isExtensionNavKey(key: string): boolean {
   return EXTENSION_NAV_KEY_RE.test(key);
+}
+
+export function isPluginAppNavKey(key: string): boolean {
+  return PLUGIN_APP_NAV_KEY_RE.test(key);
 }
 
 export function navItemLabel(
@@ -84,12 +92,12 @@ export function navItemLabel(
   return item.label ?? translate(item.labelKey);
 }
 
-function resolveExtensionLabel(
-  item: ExtensionNavItem,
+function resolveLocalizedLabel(
+  fallback: string,
+  labels?: Record<string, string>,
   locale?: string,
 ): string {
-  const labels = item.labels;
-  if (!labels) return item.label;
+  if (!labels) return fallback;
   const normalized = (locale ?? "").trim();
   if (normalized) {
     if (labels[normalized]) return labels[normalized];
@@ -103,10 +111,21 @@ function resolveExtensionLabel(
       }
     }
   }
-  return item.label;
+  return fallback;
 }
 
-function renderExtensionIcon(name?: string): ReactNode {
+function resolveExtensionLabel(
+  item: ExtensionNavItem,
+  locale?: string,
+): string {
+  return resolveLocalizedLabel(item.label, item.labels, locale);
+}
+
+function resolvePluginAppLabel(app: PluginAppItem, locale?: string): string {
+  return resolveLocalizedLabel(app.name, app.labels, locale);
+}
+
+function renderCustomNavIcon(name?: string): ReactNode {
   const raw = (name ?? "").trim();
   const props = { size: iconSize, strokeWidth: iconStroke };
   switch (raw.toLowerCase()) {
@@ -137,6 +156,14 @@ function renderExtensionIcon(name?: string): ReactNode {
       return <Globe {...props} />;
     case "clipboard-list":
       return <ClipboardList {...props} />;
+    case "monitor":
+      return <Monitor {...props} />;
+    case "radar":
+      return <Radar {...props} />;
+    case "cpu":
+      return <Cpu {...props} />;
+    case "users":
+      return <UsersIcon {...props} />;
     case "blocks":
     case "":
       return <Blocks {...props} />;
@@ -196,12 +223,18 @@ export const SIDEBAR_NAV_KEYS = [
   "admin-advanced",
 ] as const;
 
-export const BUILTIN_NAV_GROUP_IDS = ["settings", "control", "admin"] as const;
+export const BUILTIN_NAV_GROUP_IDS = [
+  "apps",
+  "settings",
+  "control",
+  "admin",
+] as const;
 
 const BUILTIN_NAV_GROUP_LABEL_KEYS: Record<
   (typeof BUILTIN_NAV_GROUP_IDS)[number],
   string
 > = {
+  apps: "nav.apps",
   settings: "nav.settings",
   control: "nav.control",
   admin: "nav.admin",
@@ -262,6 +295,7 @@ export function buildNavSections(
   opts?: {
     mobileEnabled?: boolean;
     extensionNavItems?: ExtensionNavItem[];
+    pluginApps?: PluginAppItem[];
     locale?: string;
   },
 ): NavSection[] {
@@ -322,7 +356,7 @@ export function buildNavSections(
     extByGroup[group].push({
       key: ext.key,
       path: fullPage ? ext.path : `/ext/${slug}`,
-      icon: renderExtensionIcon(ext.icon),
+      icon: renderCustomNavIcon(ext.icon),
       labelKey: ext.key,
       label: resolveExtensionLabel(ext, opts?.locale),
       fullPage,
@@ -331,6 +365,27 @@ export function buildNavSections(
   }
   topItems.push(...extByGroup.top);
   const sections: NavSection[] = [{ items: topItems }];
+
+  const appItems: NavItem[] = [];
+  for (const app of opts?.pluginApps ?? []) {
+    if (!isPluginAppNavKey(app.key) || !app.plugin_id || !app.app_id) continue;
+    appItems.push({
+      key: app.key,
+      path: `/apps/${encodeURIComponent(app.plugin_id)}/${encodeURIComponent(
+        app.app_id,
+      )}`,
+      icon: renderCustomNavIcon(app.icon),
+      labelKey: app.key,
+      label: resolvePluginAppLabel(app, opts?.locale),
+    });
+  }
+  if (appItems.length > 0) {
+    sections.push({
+      id: "apps",
+      groupKey: "nav.apps",
+      items: appItems,
+    });
+  }
 
   const settingsItems: NavItem[] = [];
   if (navAllowed(user, "personalization")) {
