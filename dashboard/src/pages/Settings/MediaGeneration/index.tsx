@@ -165,7 +165,24 @@ function draftSettings(
   };
 }
 
-function hasCredential(provider: MediaProviderDraft): boolean {
+export function providerRequiresApiKey(
+  provider: MediaProviderName,
+  preset?: MediaProviderPreset,
+): boolean {
+  if (preset && typeof preset.requires_api_key === "boolean") {
+    return preset.requires_api_key;
+  }
+  return provider !== "openai-compatible";
+}
+
+function hasCredential(
+  provider: MediaProviderDraft,
+  presetMap?: Map<MediaProviderName, MediaProviderPreset>,
+): boolean {
+  const preset = presetMap?.get(provider.provider);
+  if (!providerRequiresApiKey(provider.provider, preset)) {
+    return true;
+  }
   return provider.api_key_set || Boolean(provider.api_key.trim());
 }
 
@@ -174,6 +191,7 @@ function normalizeRoutes(
   imageRoute: string | null,
   videoRoute: string | null,
   threeDRoute: string | null,
+  presetMap?: Map<MediaProviderName, MediaProviderPreset>,
 ): Pick<
   MediaGenerationDraft,
   | "default_image_provider"
@@ -181,13 +199,16 @@ function normalizeRoutes(
   | "default_three_d_provider"
 > {
   const imageProviders = providers.filter(
-    (item) => item.enabled && item.image_enabled && hasCredential(item),
+    (item) =>
+      item.enabled && item.image_enabled && hasCredential(item, presetMap),
   );
   const videoProviders = providers.filter(
-    (item) => item.enabled && item.video_enabled && hasCredential(item),
+    (item) =>
+      item.enabled && item.video_enabled && hasCredential(item, presetMap),
   );
   const threeDProviders = providers.filter(
-    (item) => item.enabled && item.three_d_enabled && hasCredential(item),
+    (item) =>
+      item.enabled && item.three_d_enabled && hasCredential(item, presetMap),
   );
   return {
     default_image_provider: imageProviders.some(
@@ -354,6 +375,14 @@ export function MediaGenerationSettingsPanel() {
     [t],
   );
 
+  const presetDisplayName = useCallback(
+    (preset: MediaProviderPreset): string =>
+      preset.provider === "openai-compatible"
+        ? t("mediaGeneration.openaiCompatibleName")
+        : preset.display_name,
+    [t],
+  );
+
   const makeProvider = useCallback(
     (providerName: MediaProviderName): MediaProviderDraft | null => {
       if (!config) return null;
@@ -363,7 +392,7 @@ export function MediaGenerationSettingsPanel() {
       return {
         id: nextProviderId(providerName, config.providers),
         provider: providerName,
-        display_name: preset.display_name,
+        display_name: presetDisplayName(preset),
         enabled: true,
         base_url: preset.base_url,
         image_enabled: true,
@@ -377,7 +406,7 @@ export function MediaGenerationSettingsPanel() {
         api_key: "",
       };
     },
-    [config, presetMap],
+    [config, presetDisplayName, presetMap],
   );
 
   const openProviderModal = (
@@ -454,6 +483,7 @@ export function MediaGenerationSettingsPanel() {
       config.default_image_provider,
       config.default_video_provider,
       config.default_three_d_provider,
+      presetMap,
     );
     if (await persist({ ...config, providers, ...routes })) {
       setProviderModalOpen(false);
@@ -556,6 +586,7 @@ export function MediaGenerationSettingsPanel() {
       config.default_image_provider,
       config.default_video_provider,
       config.default_three_d_provider,
+      presetMap,
     );
     await persist({ ...config, providers, ...routes });
   };
@@ -623,9 +654,17 @@ export function MediaGenerationSettingsPanel() {
   const modalThreeDModels =
     fetchedModels?.three_d_models ?? modalPreset?.three_d_models ?? [];
   const modalSupportsThreeD = (modalPreset?.three_d_models.length ?? 0) > 0;
+  const modalRequiresApiKey = editingProvider
+    ? providerRequiresApiKey(editingProvider.provider, modalPreset)
+    : true;
+  const modalAllowHttp =
+    modalPreset?.allow_http ??
+    editingProvider?.provider === "openai-compatible";
   const watchedApiKey = Form.useWatch("api_key", form) ?? "";
   const modalHasKey = editingProvider
-    ? editingProvider.api_key_set || Boolean(watchedApiKey.trim())
+    ? !modalRequiresApiKey ||
+      editingProvider.api_key_set ||
+      Boolean(watchedApiKey.trim())
     : false;
   const modalImageEnabled = Form.useWatch("image_enabled", form) ?? true;
   const modalVideoEnabled = Form.useWatch("video_enabled", form) ?? true;
@@ -758,7 +797,11 @@ export function MediaGenerationSettingsPanel() {
       ) : (
         <div className={styles.providerGrid}>
           {config.providers.map((provider) => {
-            const statusReady = provider.api_key_set;
+            const requiresKey = providerRequiresApiKey(
+              provider.provider,
+              presetMap.get(provider.provider),
+            );
+            const statusReady = !requiresKey || provider.api_key_set;
             const logo = providerLogo(provider.provider);
             return (
               <OctopCard
@@ -792,8 +835,10 @@ export function MediaGenerationSettingsPanel() {
                         }
                       >
                         {t(
-                          statusReady
+                          provider.api_key_set
                             ? "mediaGeneration.authorized"
+                            : statusReady
+                            ? "mediaGeneration.configured"
                             : "mediaGeneration.unauthorized",
                         )}
                       </OctopCardState>
@@ -928,6 +973,7 @@ export function MediaGenerationSettingsPanel() {
           })}
 
           {unconfiguredPresets.map((preset) => {
+            const label = presetDisplayName(preset);
             return (
               <OctopCard
                 key={`preset-${preset.provider}`}
@@ -938,13 +984,13 @@ export function MediaGenerationSettingsPanel() {
                   <OctopCardIcon style={{ background: "transparent" }}>
                     <img
                       src={providerLogo(preset.provider)}
-                      alt={preset.display_name}
+                      alt={label}
                       className={styles.catalogLogo}
                     />
                   </OctopCardIcon>
                   <OctopCardTitleBlock>
                     <OctopCardNameRow>
-                      <OctopCardName>{preset.display_name}</OctopCardName>
+                      <OctopCardName>{label}</OctopCardName>
                       <OctopCardState
                         style={{
                           color: "#fa8c16",
@@ -1060,7 +1106,7 @@ export function MediaGenerationSettingsPanel() {
               <Select
                 options={presets.map((preset) => ({
                   value: preset.provider,
-                  label: preset.display_name,
+                  label: presetDisplayName(preset),
                 }))}
                 onChange={handleProviderTypeChange}
               />
@@ -1089,6 +1135,9 @@ export function MediaGenerationSettingsPanel() {
           <Form.Item
             name="base_url"
             label={t("mediaGeneration.baseUrl")}
+            extra={
+              modalAllowHttp ? t("mediaGeneration.baseUrlSelfHostedHint") : null
+            }
             rules={[{ required: true, type: "url" }]}
           >
             <Input />
@@ -1107,7 +1156,13 @@ export function MediaGenerationSettingsPanel() {
             rules={[
               {
                 validator: async (_, value: string) => {
-                  if (editingProvider?.api_key_set || value?.trim()) return;
+                  if (
+                    !modalRequiresApiKey ||
+                    editingProvider?.api_key_set ||
+                    value?.trim()
+                  ) {
+                    return;
+                  }
                   throw new Error(t("mediaGeneration.apiKeyRequired"));
                 },
               },
@@ -1118,7 +1173,9 @@ export function MediaGenerationSettingsPanel() {
               placeholder={
                 editingProvider?.api_key_set
                   ? t("mediaGeneration.apiKeyKeepPlaceholder")
-                  : t("mediaGeneration.apiKeyPlaceholder")
+                  : modalRequiresApiKey
+                  ? t("mediaGeneration.apiKeyPlaceholder")
+                  : t("mediaGeneration.apiKeyOptionalPlaceholder")
               }
             />
           </Form.Item>

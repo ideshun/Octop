@@ -11,6 +11,7 @@ from octop.infra.agents.settings.media_generation import (
     DEFAULT_PROVIDER_ID,
     MediaGenerationSettingsStore,
     MediaProviderUpdate,
+    fetch_media_provider_models,
     verify_media_credentials,
 )
 from octop.infra.connectors.crypto import encrypt_credentials
@@ -66,6 +67,12 @@ def _provider(
             "hy-image-v3.5-preview",
             "hy-video-v1.5",
             "hy-3d-3.6",
+        ),
+        "openai-compatible": (
+            "http://127.0.0.1:8000/v1",
+            "gpt-image-1",
+            "sora-2",
+            "",
         ),
     }
     base_url, image_model, video_model, default_3d = defaults[provider]
@@ -189,6 +196,16 @@ def test_disabled_media_generation_does_not_build_harness_config(
             "https://tokenhub.tencentmaas.com/v1",
             "https://tokenhub.tencentmaas.com/v1/models",
         ),
+        (
+            "openai-compatible",
+            "http://127.0.0.1:8000",
+            "http://127.0.0.1:8000/v1/models",
+        ),
+        (
+            "openai-compatible",
+            "http://10.0.0.5:9000/custom/v1",
+            "http://10.0.0.5:9000/custom/v1/models",
+        ),
     ],
 )
 @pytest.mark.asyncio
@@ -293,3 +310,109 @@ async def test_verify_media_credentials_surfaces_tokenhub_error_envelope() -> No
         )
 
     assert result == {"ok": False, "error": "Invalid API key"}
+
+
+def test_openai_compatible_allows_http_and_optional_api_key_while_cloud_requires_https(
+    store: tuple[MediaGenerationSettingsStore, SettingsRepo, SecretRepo],
+) -> None:
+    import importlib
+
+    from octop.infra.errors import OctopError
+
+    media, _, _ = store
+    with pytest.raises(OctopError, match="must be an HTTPS URL"):
+        media.save(
+            enabled=True,
+            providers=[
+                MediaProviderUpdate(
+                    id="ark-http",
+                    provider="volcengine",
+                    display_name="Ark HTTP",
+                    enabled=True,
+                    base_url="http://127.0.0.1:8000/api/v3",
+                    image_enabled=True,
+                    video_enabled=False,
+                    image_model="seedream-test",
+                    video_model="",
+                    api_key="ark-key",
+                )
+            ],
+            default_image_provider="ark-http",
+            default_video_provider=None,
+        )
+
+    view = media.save(
+        enabled=True,
+        providers=[
+            _provider(
+                "local-video",
+                "openai-compatible",
+                api_key=None,
+                image_enabled=False,
+                video_enabled=True,
+            )
+        ],
+        default_image_provider=None,
+        default_video_provider="local-video",
+    )
+
+    assert view.configured is True
+    assert view.default_video_provider == "local-video"
+    assert view.providers[0].api_key_set is False
+    assert view.providers[0].configured is True
+
+    media_mod = importlib.import_module("octop_harness.media")
+    supported = set(getattr(media_mod, "BUILTIN_MEDIA_PROVIDERS", ()))
+    config = media.harness_config()
+    if "openai-compatible" in supported:
+        assert config is not None
+        assert config.default_video_provider == "local-video"
+        assert config.providers[0].provider == "openai-compatible"
+        assert config.providers[0].api_key == ""
+        assert config.providers[0].base_url == "http://127.0.0.1:8000/v1"
+    else:
+        assert config is None
+
+
+@pytest.mark.asyncio
+async def test_openai_compatible_verify_and_fetch_models_without_key() -> None:
+    seen_auth: list[str | None] = []
+
+    def handler(request: httpx.Request) -> httpx.Response:
+        seen_auth.append(request.headers.get("Authorization"))
+        assert str(request.url) == "http://127.0.0.1:8000/v1/models"
+        return httpx.Response(
+            200,
+            json={
+                "data": [
+                    {"id": "wan2.2-t2v-local"},
+                    {"id": "flux-dev"},
+                    {"id": "custom-selfhosted-gen"},
+                    {"id": "gpt-4o"},
+                ]
+            },
+        )
+
+    async with httpx.AsyncClient(transport=httpx.MockTransport(handler)) as client:
+        probe = await verify_media_credentials(
+            "openai-compatible",
+            "",
+            base_url="http://127.0.0.1:8000",
+            client=client,
+        )
+        models = await fetch_media_provider_models(
+            "openai-compatible",
+            "",
+            base_url="http://127.0.0.1:8000",
+            client=client,
+        )
+
+    assert probe == {"ok": True}
+    assert seen_auth == [None, None]
+    assert models["ok"] is True
+    assert "wan2.2-t2v-local" in models["video_models"]  # type: ignore[operator]
+    assert "custom-selfhosted-gen" in models["video_models"]  # type: ignore[operator]
+    assert "flux-dev" in models["image_models"]  # type: ignore[operator]
+    assert "custom-selfhosted-gen" in models["image_models"]  # type: ignore[operator]
+    assert "gpt-4o" not in models["video_models"]  # type: ignore[operator]
+    assert "gpt-4o" not in models["image_models"]  # type: ignore[operator]

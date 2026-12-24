@@ -2,6 +2,7 @@ import { describe, expect, it } from "vitest";
 
 import {
   buildProviderDraft,
+  providerRequiresApiKey,
   trimmedFormString,
   type MediaProviderDraft,
 } from "./index";
@@ -154,5 +155,22 @@ describe("buildProviderDraft", () => {
     expect(draft.id).toBe("openai-default");
     expect(draft.provider).toBe("openai");
     expect(draft.enabled).toBe(false);
+  });
+
+  it("allows openai-compatible providers to omit an API key while cloud providers require one", () => {
+    expect(providerRequiresApiKey("openai-compatible")).toBe(false);
+    expect(providerRequiresApiKey("volcengine")).toBe(true);
+    expect(
+      providerRequiresApiKey("openai-compatible", {
+        provider: "openai-compatible",
+        display_name: "OpenAI Compatible",
+        base_url: "https://api.openai.com/v1",
+        image_models: ["gpt-image-1"],
+        video_models: ["sora-2"],
+        three_d_models: [],
+        requires_api_key: false,
+        allow_http: true,
+      }),
+    ).toBe(false);
   });
 });
