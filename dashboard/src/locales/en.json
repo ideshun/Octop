@@ -2,6 +2,25 @@
   "app": {
     "pageTitle": "Octop"
   },
+  "starInvite": {
+    "title": "Finding Octop useful?",
+    "body": "A star on GitHub helps more developers discover Octop.",
+    "open": "Open GitHub",
+    "later": "Later",
+    "already": "Already starred",
+    "stop": "Don’t ask again",
+    "return": "Already starred Octop?",
+    "reopen": "Open again",
+    "close": "Close invitation",
+    "account": "Using GitHub account @{{login}} on this device",
+    "web": "Use browser",
+    "direct": "Star Octop",
+    "busy": "Starring…",
+    "verify": "Check on GitHub",
+    "changed": "Your GitHub account changed. No star was submitted.",
+    "unknown": "We couldn’t confirm the result. You can check on GitHub.",
+    "success": "Octop starred. Thank you!"
+  },
   "layout": {
     "collapsePanel": "Collapse panel",
     "expandPanel": "Expand panel",
@@ -701,13 +720,25 @@
     "emptyDocumentsStepUseDetail": "With default enable on, your own chats include this knowledge base. You can also pick it for a single turn.",
     "filename": "File name",
     "status": "Status",
-    "chunks": "Chunks",
+    "chunks": "Child chunks",
     "previewFile": "Original",
-    "previewChunks": "Chunks",
+    "previewChunks": "Segments",
+    "segmentCounts": "{{parents}} parent passages · {{children}} child chunks",
+    "segmentHelp": "Search matches child chunks and returns the full parent passage. The graph also uses parent passages.",
+    "parentSegment": "Passage {{n}}",
+    "childSegment": "Chunk {{n}}",
+    "showChildren": "View original chunks ({{n}})",
+    "segmentReasons": {
+      "document": "Document start",
+      "section": "Section heading",
+      "item": "Item boundary",
+      "topic": "Topic change",
+      "limit": "Length limit"
+    },
     "chunksEmpty": "No chunks yet. They appear after the document is indexed.",
     "chunksFailed": "Couldn't load chunks",
     "chunkLabel": "Chunk {{n}}",
-    "chunkCount": "{{count}} chunks",
+    "chunkCount": "{{count}} child chunks",
     "statuses": {
       "pending": "Pending",
       "processing": "Processing",
@@ -1618,6 +1649,17 @@
     "path_outside_root": "The file path is outside this expert's storage root, so it cannot be read or written. Use a path under the storage root, or widen the storage root in expert settings (on Windows, set an explicit drive path such as D:/octop-data)."
   },
   "chat": {
+    "turn": {
+      "waiting": "Connection interrupted. Resuming in about {{seconds}}s ({{current}}/{{max}})",
+      "resuming": "Resuming from checkpoint ({{current}}/{{max}})",
+      "failed": "Failed",
+      "aborted": "Stopped",
+      "limit_reached": "Iteration limit reached",
+      "resume": "Resume from checkpoint",
+      "unconfirmed": "The turn status is unconfirmed. There is no active stream. Check the completed steps.",
+      "limitHint": "No safe model checkpoint is available. Check the completed steps, then adjust the iteration limit or send new instructions.",
+      "newBudget": "Continue with a new budget"
+    },
     "sharedExpert": {
       "banner": "Shared expert · provided by {{name}}"
     },
@@ -2287,6 +2329,7 @@
     "ask_agent": "Ask expert",
     "call_agent": "Call expert",
     "call_deferred_tool": "Call on demand",
+    "DeferExecuteTool": "Run tool",
     "acp_runner": "External agent collaboration",
     "external-agent": "Managed agent",
     "browser_use": "Use browser",
@@ -2328,7 +2371,11 @@
     "runtimeReady": "Ready v{{version}}",
     "runtimeMissing": "Not found",
     "runtimeUnknown": "Checking…",
-    "installHint": "The Octop desktop app bundles the runtime. For other installs, run npm install -g open-computer-use on the machine running Octop, then check again.",
+    "install": "Auto install",
+    "installing": "Installing…",
+    "installSuccess": "Runtime installed",
+    "installFailed": "Auto-install failed: {{error}}",
+    "installFailedManual": "Run {{command}} manually on the machine running Octop, then check again.",
     "permissions": {
       "accessibility": "Accessibility",
       "screenRecording": "Screen Recording"
@@ -5081,6 +5128,8 @@
     }
   },
   "agentConfig": {
+    "turnResumeAttempts": "Automatic resumes per turn",
+    "turnResumeHelp": "Resume from a checkpoint after model retries fail. Set to 0 to disable or start with 1. Requires a compatible Harness release.",
     "runtimeGroups": {
       "modelLimits": "Model and usage limits",
       "toolCallLimit": "Tool call limit",
@@ -7699,8 +7748,6 @@
     "title": "Themes",
     "description": "A theme is a complete frontend. Upload a ZIP to install one, click a screenshot to enlarge it, and reload after choosing it.",
     "builtinDescription": "Official built-in Octop dashboard with chat, expert management, automation, and system settings.",
-    "downloadTemplate": "Download template",
-    "downloadFailed": "Could not download the template",
     "upload": "Upload theme",
     "uploaded": "Installed {{name}}",
     "uploadFailed": "Could not upload the theme",
@@ -8384,7 +8431,6 @@
     }
   },
   "connectors": {
-    "platformId": "Lynxce",
     "tabMine": "My connections",
     "loadFailed": "Failed to load connectors",
     "tabCatalog": "Catalog",
@@ -8397,6 +8443,7 @@
       "knowledge": "Notes & knowledge",
       "travel": "Travel & maps",
       "productivity": "Mail & tasks",
+      "calendar": "Calendar",
       "media": "News & media",
       "professional": "Professional",
       "self_hosted": "Self-hosted"
@@ -8487,6 +8534,7 @@
     },
     "configuredBadge": "Connected",
     "clickToConnect": "Click to connect this connector",
+    "addInstanceHint": "Add an instance",
     "noInstancesHint": "Pick a service in Catalog and complete authorization",
     "browseCatalog": "Browse catalog",
     "oneClickOAuth": "Authorize",
@@ -8501,6 +8549,62 @@
     "hideManual": "Hide manual input",
     "qqMailAuthGuide": "How to get mailbox authorization code",
     "personalMailAuthGuide": "How to get mailbox authorization code",
+    "caldavProvider": "Calendar provider",
+    "caldavOfficialGuide": "Official documentation",
+    "caldavProviders": {
+      "icloud": "iCloud",
+      "feishu": "Feishu",
+      "dingtalk": "DingTalk",
+      "wecom": "WeCom",
+      "qq": "QQ Mail",
+      "fastmail": "Fastmail",
+      "yahoo": "Yahoo",
+      "nextcloud": "Nextcloud",
+      "custom": "Custom"
+    },
+    "caldavProviderHints": {
+      "icloud": "Sign in with your Apple Account email and an app-specific password, not your account password.",
+      "feishu": "Use the username and password generated in Feishu Calendar settings under CalDAV sync.",
+      "dingtalk": "Use the username and password generated by CalDAV sync in DingTalk Calendar settings.",
+      "wecom": "Use the username and password shown in WeCom's calendar sync settings.",
+      "qq": "Sign in with your QQ Mail address and an authorization code.",
+      "fastmail": "Sign in with your Fastmail address and an app password that allows calendar access.",
+      "yahoo": "Sign in with your Yahoo address and an app password.",
+      "nextcloud": "An app password is recommended.",
+      "custom": "Enter the server, principal, or calendar-home URL from your provider."
+    },
+    "caldavProviderNames": {
+      "icloud": "iCloud Calendar",
+      "feishu": "Feishu Calendar",
+      "dingtalk": "DingTalk Calendar",
+      "wecom": "WeCom Calendar",
+      "qq": "QQ Mail Calendar",
+      "fastmail": "Fastmail Calendar",
+      "yahoo": "Yahoo Calendar",
+      "nextcloud": "Nextcloud Calendar"
+    },
+    "caldavProviderDescriptions": {
+      "icloud": "Connect iCloud Calendar to list calendars and read or change events",
+      "feishu": "Connect Feishu Calendar to list calendars and read or change events",
+      "dingtalk": "Connect DingTalk Calendar to list calendars and read or change events",
+      "wecom": "Connect WeCom Calendar to list calendars and read or change events",
+      "qq": "Connect QQ Mail Calendar to list calendars and read or change events",
+      "fastmail": "Connect Fastmail Calendar to list calendars and read or change events",
+      "yahoo": "Connect Yahoo Calendar to list calendars and read or change events",
+      "nextcloud": "Connect Nextcloud Calendar to list calendars and read or change events"
+    },
+    "caldavUrlPresetHelp": "Filled in for this provider; you normally don't need to change it.",
+    "caldavUrlNextcloudHelp": "Replace the host with yours: https://your-host/remote.php/dav",
+    "caldavProviderGuides": {
+      "icloud": "https://support.apple.com/en-us/102654",
+      "feishu": "https://www.feishu.cn/hc/en-US/articles/360043178673",
+      "dingtalk": "https://alidocs.dingtalk.com/i/p/Y7kmbokZp3pgGLq2/docs/jkB7yl4ZK3vV6qvBNMZgWPMX2O6oxqw0",
+      "wecom": "https://open.work.weixin.qq.com/help2/pc/20223",
+      "qq": "https://help.mail.qq.com/detail/0/985",
+      "fastmail": "https://www.fastmail.help/hc/en-us/articles/360058752854",
+      "yahoo": "https://help.yahoo.com/kb/SLN15241.html",
+      "nextcloud": "https://docs.nextcloud.com/server/latest/user_manual/en/groupware/"
+    },
     "mailProvider": "Mail provider",
     "mailProviders": {
       "qq": "QQ Mail",

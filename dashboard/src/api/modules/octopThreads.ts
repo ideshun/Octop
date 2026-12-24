@@ -42,6 +42,19 @@ export function normalizeThreadArtifacts(
   return out;
 }
 
+export interface TurnOutcome {
+  id: string;
+  status: "running" | "done" | "failed" | "limit_reached" | "aborted";
+  phase: string;
+  resume_count: number;
+  max_attempts?: number;
+  retry_after?: number;
+  provider_status?: number;
+  recursion_limit?: number;
+  reason?: string;
+  can_resume?: boolean;
+}
+
 export interface OctopThread {
   thread_id: string;
   title: string | null;
@@ -66,6 +79,7 @@ export interface OctopThread {
   artifact_refs?: ThreadArtifact[];
   /** True while a turn is still streaming server-side for this thread. */
   turn_active?: boolean;
+  last_turn?: TurnOutcome | null;
   /** True when this thread is paused on a HITL approval or question. */
   awaiting_user?: boolean;
   /** Shared with other users who can open this expert. */
@@ -78,6 +92,7 @@ export interface OctopThreadHistory {
   thread_id: string;
   messages: Array<{
     role: string;
+    steer?: boolean;
     content: unknown;
     id?: string;
     usage?: unknown;
@@ -106,6 +121,7 @@ export interface OctopThreadHistory {
   history_retry_after_ms?: number;
   /** True while a turn is still streaming server-side for this thread. */
   turn_active?: boolean;
+  last_turn?: TurnOutcome | null;
   /** Pending tool approval for this thread (survives page reload). */
   hitl_pending?: HitlPendingPayload | null;
   /** Legacy path list (compat). Prefer ``artifact_refs`` when present. */
@@ -237,7 +253,12 @@ export const octopThreadsApi = {
   history: (
     agentId: string,
     threadId: string,
-    params: { limit?: number; offset?: number; cursor?: string | null } = {},
+    params: {
+      limit?: number;
+      offset?: number;
+      cursor?: string | null;
+      onResponseStatus?: (status: number) => void;
+    } = {},
   ) => {
     const limit = params.limit ?? CHAT_HISTORY_PAGE_SIZE;
     const offset = params.offset ?? 0;
@@ -247,6 +268,8 @@ export const octopThreadsApi = {
       )}/history?limit=${limit}&offset=${offset}${
         params.cursor ? `&cursor=${encodeURIComponent(params.cursor)}` : ""
       }`,
+      undefined,
+      params.onResponseStatus,
     );
   },
 

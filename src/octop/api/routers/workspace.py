@@ -1016,6 +1016,7 @@ async def import_workspace_archive(
     tmp_path = await spool_upload_capped(
         file,
         max_bytes=_MAX_WORKSPACE_ARCHIVE_BYTES,
+        code=ErrorCode.SLASH_BAD_ARGS,
         prefix="octop-ws-upload-",
         suffix=".zip",
     )

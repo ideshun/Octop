@@ -20,6 +20,7 @@ from octop.infra.agents.builtin_skills import (
     is_octop_builtin_skills_path,
 )
 from octop.infra.agents.workspace.dir import DEFAULT_SYSTEM_FILES_PATH
+from octop.infra.errors import ErrorCode, OctopError
 
 if TYPE_CHECKING:
     from octop_harness.backends.workspace import BackendWorkspace
@@ -27,6 +28,11 @@ if TYPE_CHECKING:
 WorkspaceImportMode = Literal["merge", "replace"]
 
 logger = logging.getLogger(__name__)
+
+# Twice the theme archive budget for the 200 MiB workspace upload limit.
+_MAX_ZIP_ENTRIES = 10_000
+_MAX_ZIP_UNCOMPRESSED_BYTES = 500 * 1024 * 1024
+_ZIP_READ_CHUNK = 64 * 1024
 
 _SKIP_DIR_NAMES = frozenset({".git", "__pycache__", ".venv", "node_modules"})
 # WAL index files. SQLite rebuilds them; a live one is memory-mapped and Windows
@@ -191,11 +197,42 @@ def _clear_local_workspace(workspace_dir: Path) -> None:
 _IMPORT_UPLOAD_BATCH_BYTES = 8 * 1024 * 1024  # 8 MiB per aupload_many batch
 
 
+def _read_bounded_member(
+    zf: zipfile.ZipFile,
+    info: zipfile.ZipInfo,
+    total_so_far: int,
+    *,
+    collect: bool,
+) -> tuple[bytes, int]:
+    """Read one ZIP member with strict per-entry and total uncompressed caps."""
+    chunks: list[bytes] = []
+    entry_size = 0
+    total = total_so_far
+    with zf.open(info) as member:
+        while chunk := member.read(
+            min(
+                _ZIP_READ_CHUNK,
+                info.file_size - entry_size + 1,
+                _MAX_ZIP_UNCOMPRESSED_BYTES - total + 1,
+            )
+        ):
+            entry_size += len(chunk)
+            total += len(chunk)
+            if entry_size > info.file_size or total > _MAX_ZIP_UNCOMPRESSED_BYTES:
+                raise OctopError(
+                    ErrorCode.SLASH_BAD_ARGS,
+                    "workspace archive uncompressed size too large",
+                )
+            if collect:
+                chunks.append(chunk)
+    return (b"".join(chunks) if collect else b""), total
+
+
 def _plan_zip_import(
     workspace: BackendWorkspace,
     source: Path | io.BytesIO,
 ) -> tuple[list[tuple[int, str]], int, int]:
-    """Inspect ZIP headers once (blocking) without decompressing all entries into RAM.
+    """Validate ZIP headers and bounded uncompressed reads without holding all files in RAM.
 
     Returns ``(kept_entries, skipped_builtin, skipped_shm)`` where each kept entry is
     ``(infolist_index, safe_rel_path)``.
@@ -203,20 +240,34 @@ def _plan_zip_import(
     kept: list[tuple[int, str]] = []
     skipped_builtin = 0
     skipped_shm = 0
-    with zipfile.ZipFile(source, "r") as zf:
-        for idx, info in enumerate(zf.infolist()):
-            if info.is_dir():
-                continue
-            safe = _safe_zip_name(info.filename)
-            if safe is None:
-                continue
-            if is_octop_builtin_skills_path(safe):
-                skipped_builtin += 1
-                continue
-            if _is_managed_sqlite_shm(workspace, safe):
-                skipped_shm += 1
-                continue
-            kept.append((idx, safe))
+    try:
+        with zipfile.ZipFile(source, "r") as zf:
+            infos = zf.infolist()
+            if len(infos) > _MAX_ZIP_ENTRIES:
+                raise OctopError(ErrorCode.SLASH_BAD_ARGS, "workspace archive has too many entries")
+            if sum(info.file_size for info in infos) > _MAX_ZIP_UNCOMPRESSED_BYTES:
+                raise OctopError(
+                    ErrorCode.SLASH_BAD_ARGS,
+                    "workspace archive uncompressed size too large",
+                )
+
+            total = 0
+            for idx, info in enumerate(infos):
+                if info.is_dir():
+                    continue
+                safe = _safe_zip_name(info.filename)
+                if safe is None:
+                    continue
+                _, total = _read_bounded_member(zf, info, total, collect=False)
+                if is_octop_builtin_skills_path(safe):
+                    skipped_builtin += 1
+                    continue
+                if _is_managed_sqlite_shm(workspace, safe):
+                    skipped_shm += 1
+                    continue
+                kept.append((idx, safe))
+    except zipfile.BadZipFile as exc:
+        raise OctopError(ErrorCode.SLASH_BAD_ARGS, "invalid workspace ZIP archive") from exc
     return kept, skipped_builtin, skipped_shm
 
 
@@ -232,20 +283,24 @@ def _read_zip_batch(
     batch: list[tuple[str, bytes]] = []
     batch_bytes = 0
     cursor = start
-    with zipfile.ZipFile(source, "r") as zf:
-        infos = zf.infolist()
-        while cursor < len(entries):
-            idx, safe = entries[cursor]
-            info = infos[idx]
-            est_size = max(0, int(info.file_size))
-            if batch and batch_bytes + est_size > limit:
-                break
-            data = zf.read(info)
-            batch.append((safe, data))
-            batch_bytes += len(data)
-            cursor += 1
-            if batch_bytes >= limit:
-                break
+    try:
+        with zipfile.ZipFile(source, "r") as zf:
+            infos = zf.infolist()
+            total = 0
+            while cursor < len(entries):
+                idx, safe = entries[cursor]
+                info = infos[idx]
+                est_size = max(0, int(info.file_size))
+                if batch and batch_bytes + est_size > limit:
+                    break
+                data, total = _read_bounded_member(zf, info, total, collect=True)
+                batch.append((safe, data))
+                batch_bytes += len(data)
+                cursor += 1
+                if batch_bytes >= limit:
+                    break
+    except zipfile.BadZipFile as exc:
+        raise OctopError(ErrorCode.SLASH_BAD_ARGS, "invalid workspace ZIP archive") from exc
     return batch, cursor
 
 
