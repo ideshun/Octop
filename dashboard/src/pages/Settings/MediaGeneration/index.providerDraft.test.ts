@@ -4,6 +4,7 @@ import {
   buildProviderDraft,
   providerRequiresApiKey,
   trimmedFormString,
+  validateMediaBaseUrl,
   type MediaProviderDraft,
 } from "./index";
 
@@ -166,11 +167,51 @@ describe("buildProviderDraft", () => {
         display_name: "OpenAI Compatible",
         base_url: "https://api.openai.com/v1",
         image_models: ["gpt-image-1"],
-        video_models: ["sora-2"],
+        video_models: [],
         three_d_models: [],
         requires_api_key: false,
         allow_http: true,
       }),
     ).toBe(false);
+  });
+
+  it("validates base URLs according to allowHttp while allowing single-label hosts", () => {
+    expect(validateMediaBaseUrl("http://vllm-omni:8000/v1", true)).toBe(true);
+    expect(validateMediaBaseUrl("http://localhost:8000/v1", true)).toBe(true);
+    expect(validateMediaBaseUrl("http://127.0.0.1:8000/v1", true)).toBe(true);
+    expect(validateMediaBaseUrl("https://api.openai.com/v1", false)).toBe(true);
+    expect(validateMediaBaseUrl("http://127.0.0.1:8000/v1", false)).toBe(false);
+    expect(validateMediaBaseUrl("ftp://example.com/v1", true)).toBe(false);
+    expect(validateMediaBaseUrl("not a url", true)).toBe(false);
+  });
+
+  it("preserves clear_api_key when api_key is blank and ignores it when a new key is entered", () => {
+    const base = provider({
+      id: "compat-default",
+      provider: "openai-compatible",
+      api_key_set: true,
+    });
+    const cleared = buildProviderDraft(
+      base,
+      {
+        display_name: "Compat",
+        base_url: "http://127.0.0.1:8000/v1",
+        api_key: "",
+      },
+      { clear_api_key: true },
+    );
+    expect(cleared.clear_api_key).toBe(true);
+
+    const replaced = buildProviderDraft(
+      base,
+      {
+        display_name: "Compat",
+        base_url: "https://api.openai.com/v1",
+        api_key: "sk-new-key",
+      },
+      { clear_api_key: true },
+    );
+    expect(replaced.clear_api_key).toBe(false);
+    expect(replaced.api_key).toBe("sk-new-key");
   });
 });

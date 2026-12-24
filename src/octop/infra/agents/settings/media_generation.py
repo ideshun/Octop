@@ -200,7 +200,7 @@ MEDIA_PROVIDER_PRESETS: dict[MediaProviderName, MediaProviderPreset] = {
         display_name="OpenAI Compatible",
         base_url="https://api.openai.com/v1",
         image_models=("gpt-image-1", "dall-e-3"),
-        video_models=("sora-2", "sora-2-pro"),
+        video_models=(),
         requires_api_key=False,
         allow_http=True,
     ),
@@ -528,12 +528,16 @@ def _classify_remote_models(
             elif any(tok in lower for tok in ("hailuo", "minimax-h3", "video")):
                 video_found.append(model_id)
         elif provider == "openai-compatible":
-            if any(tok in lower for tok in _OPENAI_COMPAT_VIDEO_TOKENS) and (
-                "vision" not in lower and "-vl" not in lower
-            ):
-                video_found.append(model_id)
-            elif any(tok in lower for tok in _OPENAI_COMPAT_IMAGE_TOKENS):
+            is_explicit_image = any(tok in lower for tok in _OPENAI_COMPAT_IMAGE_TOKENS)
+            is_explicit_video = (
+                any(tok in lower for tok in _OPENAI_COMPAT_VIDEO_TOKENS)
+                and "vision" not in lower
+                and "-vl" not in lower
+            )
+            if is_explicit_image and not any(tok in lower for tok in ("video", "t2v", "i2v")):
                 image_found.append(model_id)
+            elif is_explicit_video:
+                video_found.append(model_id)
             elif not any(tok in lower for tok in _OPENAI_COMPAT_NON_MEDIA_TOKENS):
                 # Keep custom self-hosted model IDs selectable in both lanes.
                 image_found.append(model_id)
@@ -733,19 +737,21 @@ async def verify_media_model(
             ),
         }
 
-    config = _construct_dataclass_compat(
-        MediaProviderConfig,
-        id=item.id,
-        provider=item.provider,
-        api_key=api_key,
-        base_url=item.base_url,
-        image_model=item.image_model,
-        video_model=item.video_model,
-        three_d_model=item.three_d_model,
-        image_enabled=item.image_enabled,
-        video_enabled=item.video_enabled,
-        three_d_enabled=item.three_d_enabled,
-    )
+    provider_kwargs: dict[str, Any] = {
+        "id": item.id,
+        "provider": item.provider,
+        "api_key": api_key,
+        "base_url": item.base_url,
+        "image_model": item.image_model,
+        "video_model": item.video_model,
+        "three_d_model": item.three_d_model,
+        "image_enabled": item.image_enabled,
+        "video_enabled": item.video_enabled,
+        "three_d_enabled": item.three_d_enabled,
+    }
+    if item.provider == "openai-compatible":
+        provider_kwargs["api_key_env"] = ""
+    config = _construct_dataclass_compat(MediaProviderConfig, **provider_kwargs)
     provider = create_media_provider(config)
     try:
         if kind == "image":
@@ -1042,7 +1048,8 @@ class MediaGenerationSettingsStore:
     ) -> dict[str, object]:
         normalized = _normalized_update(item)
         _validate_provider(normalized)
-        key = normalized.api_key or self.api_key(normalized.id) or ""
+        stored_key = "" if normalized.clear_api_key else (self.api_key(normalized.id) or "")
+        key = normalized.api_key or stored_key
         if not key and MEDIA_PROVIDER_PRESETS[normalized.provider].requires_api_key:
             raise _bad_args(f"API key is required for provider {normalized.id!r}")
         return await verify_media_credentials(
@@ -1057,7 +1064,8 @@ class MediaGenerationSettingsStore:
     ) -> dict[str, object]:
         normalized = _normalized_update(item)
         _validate_provider(normalized)
-        key = normalized.api_key or self.api_key(normalized.id) or ""
+        stored_key = "" if normalized.clear_api_key else (self.api_key(normalized.id) or "")
+        key = normalized.api_key or stored_key
         if not key and MEDIA_PROVIDER_PRESETS[normalized.provider].requires_api_key:
             raise _bad_args(f"API key is required for provider {normalized.id!r}")
         return await fetch_media_provider_models(
@@ -1076,7 +1084,8 @@ class MediaGenerationSettingsStore:
         _validate_provider(normalized)
         if not getattr(normalized, _kind_enabled_attr(kind)):
             raise _bad_args(f"provider {normalized.id!r} does not enable {kind}")
-        key = normalized.api_key or self.api_key(normalized.id) or ""
+        stored_key = "" if normalized.clear_api_key else (self.api_key(normalized.id) or "")
+        key = normalized.api_key or stored_key
         if not key and MEDIA_PROVIDER_PRESETS[normalized.provider].requires_api_key:
             raise _bad_args(f"API key is required for provider {normalized.id!r}")
         return await verify_media_model(normalized, key, kind=kind)
@@ -1110,6 +1119,7 @@ class MediaGenerationSettingsStore:
                 image_enabled=item.image_enabled,
                 video_enabled=item.video_enabled,
                 three_d_enabled=item.three_d_enabled,
+                **({"api_key_env": ""} if item.provider == "openai-compatible" else {}),
             )
             for item in view.providers
             if item.enabled

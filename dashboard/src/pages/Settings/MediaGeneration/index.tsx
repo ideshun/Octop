@@ -4,6 +4,7 @@ import {
   App,
   Button,
   Card,
+  Checkbox,
   Empty,
   Form,
   Input,
@@ -59,6 +60,7 @@ const { Text } = Typography;
 
 export interface MediaProviderDraft extends MediaProviderSettings {
   api_key: string;
+  clear_api_key?: boolean;
 }
 
 interface MediaGenerationDraft
@@ -73,12 +75,30 @@ interface ProviderFormValues {
   display_name: string;
   base_url: string;
   api_key: string;
+  clear_api_key?: boolean;
   image_enabled: boolean;
   video_enabled: boolean;
   three_d_enabled: boolean;
   image_model: string;
   video_model: string;
   three_d_model: string;
+}
+
+export function validateMediaBaseUrl(
+  value: string,
+  allowHttp: boolean,
+): boolean {
+  const trimmed = value.trim();
+  if (!trimmed) return false;
+  try {
+    const parsed = new URL(trimmed);
+    if (!parsed.hostname) return false;
+    return allowHttp
+      ? parsed.protocol === "http:" || parsed.protocol === "https:"
+      : parsed.protocol === "https:";
+  } catch {
+    return false;
+  }
 }
 
 function nextProviderId(
@@ -120,6 +140,7 @@ export function buildProviderDraft(
   stored: Partial<ProviderFormValues>,
 ): MediaProviderDraft {
   const merged = { ...stored, ...validated };
+  const apiKey = trimmedFormString(validated.api_key);
   return {
     ...editingProvider,
     ...validated,
@@ -132,11 +153,13 @@ export function buildProviderDraft(
         ? merged.three_d_enabled
         : editingProvider.three_d_enabled,
     three_d_model: trimmedFormString(merged.three_d_model),
-    api_key: trimmedFormString(validated.api_key),
+    api_key: apiKey,
+    clear_api_key: !apiKey && Boolean(merged.clear_api_key),
   };
 }
 
 function providerInput(provider: MediaProviderDraft): MediaProviderInput {
+  const apiKey = provider.api_key.trim();
   return {
     id: provider.id,
     provider: provider.provider,
@@ -149,7 +172,8 @@ function providerInput(provider: MediaProviderDraft): MediaProviderInput {
     image_model: provider.image_model,
     video_model: provider.video_model,
     three_d_model: provider.three_d_model,
-    api_key: provider.api_key.trim() || null,
+    api_key: apiKey || null,
+    clear_api_key: !apiKey && Boolean(provider.clear_api_key),
   };
 }
 
@@ -161,6 +185,7 @@ function draftSettings(
     providers: settings.providers.map((provider) => ({
       ...provider,
       api_key: "",
+      clear_api_key: false,
     })),
   };
 }
@@ -404,6 +429,7 @@ export function MediaGenerationSettingsPanel() {
         api_key_set: false,
         configured: false,
         api_key: "",
+        clear_api_key: false,
       };
     },
     [config, presetDisplayName, presetMap],
@@ -421,6 +447,7 @@ export function MediaGenerationSettingsPanel() {
       display_name: provider.display_name,
       base_url: provider.base_url,
       api_key: "",
+      clear_api_key: false,
       image_enabled: provider.image_enabled,
       video_enabled: provider.video_enabled,
       three_d_enabled: provider.three_d_enabled,
@@ -445,6 +472,7 @@ export function MediaGenerationSettingsPanel() {
       provider: next.provider,
       display_name: next.display_name,
       base_url: next.base_url,
+      clear_api_key: false,
       image_enabled: next.image_enabled,
       video_enabled: next.video_enabled,
       three_d_enabled: next.three_d_enabled,
@@ -610,6 +638,7 @@ export function MediaGenerationSettingsPanel() {
           config.default_image_provider,
           config.default_video_provider,
           config.default_three_d_provider,
+          presetMap,
         );
         await persist({ ...config, providers, ...routes });
       },
@@ -661,6 +690,7 @@ export function MediaGenerationSettingsPanel() {
     modalPreset?.allow_http ??
     editingProvider?.provider === "openai-compatible";
   const watchedApiKey = Form.useWatch("api_key", form) ?? "";
+  const watchedClearApiKey = Boolean(Form.useWatch("clear_api_key", form));
   const modalHasKey = editingProvider
     ? !modalRequiresApiKey ||
       editingProvider.api_key_set ||
@@ -1039,9 +1069,13 @@ export function MediaGenerationSettingsPanel() {
                     </span>
                     <span
                       className={styles.detailValue}
-                      title={preset.video_models[0]}
+                      title={
+                        preset.video_models[0] ||
+                        t("mediaGeneration.customModelCardValue")
+                      }
                     >
-                      {preset.video_models[0]}
+                      {preset.video_models[0] ||
+                        t("mediaGeneration.customModelCardValue")}
                     </span>
                   </div>
                   {preset.three_d_models.length > 0 && (
@@ -1138,7 +1172,23 @@ export function MediaGenerationSettingsPanel() {
             extra={
               modalAllowHttp ? t("mediaGeneration.baseUrlSelfHostedHint") : null
             }
-            rules={[{ required: true, type: "url" }]}
+            rules={[
+              {
+                required: true,
+                validator: async (_, value: string) => {
+                  if (validateMediaBaseUrl(value ?? "", modalAllowHttp)) {
+                    return;
+                  }
+                  throw new Error(
+                    t(
+                      modalAllowHttp
+                        ? "mediaGeneration.baseUrlInvalidHttp"
+                        : "mediaGeneration.baseUrlInvalidHttps",
+                    ),
+                  );
+                },
+              },
+            ]}
           >
             <Input />
           </Form.Item>
@@ -1147,10 +1197,23 @@ export function MediaGenerationSettingsPanel() {
             label={t("mediaGeneration.apiKey")}
             extra={
               editingProvider?.api_key_set ? (
-                <Text type="secondary">
-                  <CheckCircle2 size={12} style={{ marginRight: 4 }} />
-                  {t("mediaGeneration.apiKeySet")}
-                </Text>
+                <Space direction="vertical" size={4}>
+                  <Text type="secondary">
+                    <CheckCircle2 size={12} style={{ marginRight: 4 }} />
+                    {t("mediaGeneration.apiKeySet")}
+                  </Text>
+                  {!modalRequiresApiKey && (
+                    <Form.Item
+                      name="clear_api_key"
+                      valuePropName="checked"
+                      noStyle
+                    >
+                      <Checkbox>
+                        {t("mediaGeneration.clearStoredApiKey")}
+                      </Checkbox>
+                    </Form.Item>
+                  )}
+                </Space>
               ) : null
             }
             rules={[
@@ -1171,7 +1234,7 @@ export function MediaGenerationSettingsPanel() {
             <Input.Password
               autoComplete="new-password"
               placeholder={
-                editingProvider?.api_key_set
+                editingProvider?.api_key_set && !watchedClearApiKey
                   ? t("mediaGeneration.apiKeyKeepPlaceholder")
                   : modalRequiresApiKey
                   ? t("mediaGeneration.apiKeyPlaceholder")

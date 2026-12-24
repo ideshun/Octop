@@ -71,7 +71,7 @@ def _provider(
         "openai-compatible": (
             "http://127.0.0.1:8000/v1",
             "gpt-image-1",
-            "sora-2",
+            "wan2.2-t2v",
             "",
         ),
     }
@@ -416,3 +416,102 @@ async def test_openai_compatible_verify_and_fetch_models_without_key() -> None:
     assert "custom-selfhosted-gen" in models["image_models"]  # type: ignore[operator]
     assert "gpt-4o" not in models["video_models"]  # type: ignore[operator]
     assert "gpt-4o" not in models["image_models"]  # type: ignore[operator]
+
+
+@pytest.mark.asyncio
+async def test_openai_compatible_classifies_vendor_named_image_models_correctly() -> None:
+    def handler(_request: httpx.Request) -> httpx.Response:
+        return httpx.Response(
+            200,
+            json={
+                "data": [
+                    {"id": "wan2.7-image"},
+                    {"id": "wan2.6-t2i"},
+                    {"id": "kling-image-v4"},
+                    {"id": "vidu-image-q2"},
+                    {"id": "wand-vega-image-pro"},
+                    {"id": "wan2.2-t2v-local"},
+                    {"id": "image-to-video-v1"},
+                    {"id": "kling-video-v3"},
+                ]
+            },
+        )
+
+    async with httpx.AsyncClient(transport=httpx.MockTransport(handler)) as client:
+        models = await fetch_media_provider_models(
+            "openai-compatible",
+            "",
+            base_url="http://127.0.0.1:8000/v1",
+            client=client,
+        )
+
+    assert models["ok"] is True
+    image_models = models["image_models"]
+    video_models = models["video_models"]
+    assert isinstance(image_models, list)
+    assert isinstance(video_models, list)
+    for model_id in (
+        "wan2.7-image",
+        "wan2.6-t2i",
+        "kling-image-v4",
+        "vidu-image-q2",
+        "wand-vega-image-pro",
+    ):
+        assert model_id in image_models
+        assert model_id not in video_models
+    for model_id in ("wan2.2-t2v-local", "image-to-video-v1", "kling-video-v3"):
+        assert model_id in video_models
+        assert model_id not in image_models
+
+
+@pytest.mark.asyncio
+async def test_openai_compatible_clear_api_key_skips_stored_key_on_probe_and_fetch(
+    store: tuple[MediaGenerationSettingsStore, SettingsRepo, SecretRepo],
+) -> None:
+    from unittest.mock import AsyncMock, patch
+
+    media, _, _ = store
+    media.save(
+        enabled=True,
+        providers=[
+            _provider(
+                "compat-keyed",
+                "openai-compatible",
+                api_key="old-secret-key",
+                image_enabled=True,
+                video_enabled=False,
+            )
+        ],
+        default_image_provider="compat-keyed",
+        default_video_provider=None,
+    )
+    cleared = MediaProviderUpdate(
+        id="compat-keyed",
+        provider="openai-compatible",
+        display_name="compat-keyed",
+        enabled=True,
+        base_url="http://127.0.0.1:8000/v1",
+        image_enabled=True,
+        video_enabled=False,
+        image_model="gpt-image-1",
+        video_model="",
+        api_key=None,
+        clear_api_key=True,
+    )
+    with (
+        patch(
+            "octop.infra.agents.settings.media_generation.verify_media_credentials",
+            new=AsyncMock(return_value={"ok": True}),
+        ) as mock_verify,
+        patch(
+            "octop.infra.agents.settings.media_generation.fetch_media_provider_models",
+            new=AsyncMock(return_value={"ok": True, "image_models": [], "video_models": []}),
+        ) as mock_fetch,
+    ):
+        await media.test_connection(cleared)
+        await media.fetch_models(cleared)
+
+    assert mock_verify.await_args is not None
+    assert mock_verify.await_args.args[1] == ""
+    assert mock_fetch.await_args is not None
+    assert mock_fetch.await_args.args[1] == ""
