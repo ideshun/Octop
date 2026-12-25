@@ -44,6 +44,9 @@ class MediaProviderResponse(BaseModel):
     configured: bool
     three_d_enabled: bool = False
     three_d_model: str = ""
+    image_models: list[str] = Field(default_factory=list)
+    video_models: list[str] = Field(default_factory=list)
+    three_d_models: list[str] = Field(default_factory=list)
 
 
 class MediaGenerationSettingsResponse(BaseModel):
@@ -75,9 +78,16 @@ class MediaProviderBody(BaseModel):
         default=False,
         description="Delete the stored API key for this provider instance.",
     )
+    image_models: list[str] = Field(default_factory=list, max_length=500)
+    video_models: list[str] = Field(default_factory=list, max_length=500)
+    three_d_models: list[str] = Field(default_factory=list, max_length=500)
 
     def to_domain(self) -> MediaProviderUpdate:
-        return MediaProviderUpdate(**self.model_dump())
+        data = self.model_dump()
+        data["image_models"] = tuple(self.image_models)
+        data["video_models"] = tuple(self.video_models)
+        data["three_d_models"] = tuple(self.three_d_models)
+        return MediaProviderUpdate(**data)
 
 
 class MediaGenerationSettingsBody(BaseModel):
@@ -126,6 +136,9 @@ def _provider_response(view: MediaProviderSettings) -> MediaProviderResponse:
         configured=view.configured,
         three_d_enabled=view.three_d_enabled,
         three_d_model=view.three_d_model,
+        image_models=list(view.image_models),
+        video_models=list(view.video_models),
+        three_d_models=list(view.three_d_models),
     )
 
 

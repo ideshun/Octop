@@ -180,6 +180,9 @@ function providerInput(provider: MediaProviderDraft): MediaProviderInput {
     image_model: provider.image_model,
     video_model: provider.video_model,
     three_d_model: provider.three_d_model,
+    image_models: provider.image_models ?? [],
+    video_models: provider.video_models ?? [],
+    three_d_models: provider.three_d_models ?? [],
     api_key: apiKey || null,
     clear_api_key: !apiKey && Boolean(provider.clear_api_key),
   };
@@ -434,6 +437,9 @@ export function MediaGenerationSettingsPanel() {
         image_model: preset.image_models[0] || "",
         video_model: preset.video_models[0] || "",
         three_d_model: preset.three_d_models[0] || "",
+        image_models: [],
+        video_models: [],
+        three_d_models: [],
         api_key_set: false,
         configured: false,
         api_key: "",
@@ -449,7 +455,22 @@ export function MediaGenerationSettingsPanel() {
   ) => {
     setProviderModalMode(mode);
     setEditingProvider(provider);
-    setFetchedModels(null);
+    const savedImageModels = provider.image_models ?? [];
+    const savedVideoModels = provider.video_models ?? [];
+    const savedThreeDModels = provider.three_d_models ?? [];
+    const hasSavedModels =
+      savedImageModels.length > 0 ||
+      savedVideoModels.length > 0 ||
+      savedThreeDModels.length > 0;
+    setFetchedModels(
+      hasSavedModels
+        ? {
+            image_models: savedImageModels,
+            video_models: savedVideoModels,
+            three_d_models: savedThreeDModels,
+          }
+        : null,
+    );
     form.setFieldsValue({
       provider: provider.provider,
       display_name: provider.display_name,
@@ -526,11 +547,19 @@ export function MediaGenerationSettingsPanel() {
     if (!config) return;
     const provider = await providerFromForm();
     if (!provider) return;
+    const providerWithModels: MediaProviderDraft = fetchedModels
+      ? {
+          ...provider,
+          image_models: fetchedModels.image_models,
+          video_models: fetchedModels.video_models,
+          three_d_models: fetchedModels.three_d_models,
+        }
+      : provider;
     const providers =
       providerModalMode === "create"
-        ? [...config.providers, provider]
+        ? [...config.providers, providerWithModels]
         : config.providers.map((item) =>
-            item.id === provider.id ? provider : item,
+            item.id === providerWithModels.id ? providerWithModels : item,
           );
     const routes = normalizeRoutes(
       providers,

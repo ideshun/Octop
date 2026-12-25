@@ -224,6 +224,9 @@ class MediaProviderUpdate:
     three_d_model: str = ""
     api_key: str | None = field(default=None, repr=False, compare=False)
     clear_api_key: bool = False
+    image_models: tuple[str, ...] = ()
+    video_models: tuple[str, ...] = ()
+    three_d_models: tuple[str, ...] = ()
 
 
 @dataclass(frozen=True)
@@ -242,6 +245,9 @@ class MediaProviderSettings:
     api_key_set: bool
     three_d_enabled: bool = False
     three_d_model: str = ""
+    image_models: tuple[str, ...] = ()
+    video_models: tuple[str, ...] = ()
+    three_d_models: tuple[str, ...] = ()
 
     @property
     def configured(self) -> bool:
@@ -315,6 +321,25 @@ def _bad_args(message: str) -> OctopError:
     return OctopError(ErrorCode.SLASH_BAD_ARGS, message)
 
 
+_MAX_CACHED_MODELS = 500
+
+
+def _normalize_model_list(value: object, *, limit: int = _MAX_CACHED_MODELS) -> tuple[str, ...]:
+    if not isinstance(value, (list, tuple)):
+        return ()
+    result: list[str] = []
+    seen: set[str] = set()
+    for raw in value:
+        model_id = str(raw or "").strip()
+        if not model_id or model_id in seen:
+            continue
+        seen.add(model_id)
+        result.append(model_id)
+        if len(result) >= limit:
+            break
+    return tuple(result)
+
+
 def _normalized_update(item: MediaProviderUpdate) -> MediaProviderUpdate:
     return MediaProviderUpdate(
         id=item.id.strip(),
@@ -330,6 +355,9 @@ def _normalized_update(item: MediaProviderUpdate) -> MediaProviderUpdate:
         three_d_model=item.three_d_model.strip(),
         api_key=(item.api_key or "").strip() or None,
         clear_api_key=item.clear_api_key,
+        image_models=_normalize_model_list(item.image_models),
+        video_models=_normalize_model_list(item.video_models),
+        three_d_models=_normalize_model_list(item.three_d_models),
     )
 
 
@@ -950,6 +978,13 @@ class MediaGenerationSettingsStore:
                             if preset.supports_three_d
                             else ""
                         ),
+                        image_models=_normalize_model_list(raw.get("image_models")),
+                        video_models=_normalize_model_list(raw.get("video_models")),
+                        three_d_models=(
+                            _normalize_model_list(raw.get("three_d_models"))
+                            if preset.supports_three_d
+                            else ()
+                        ),
                     )
                 )
         return MediaGenerationSettings(
@@ -1069,6 +1104,13 @@ class MediaGenerationSettingsStore:
                     "image_model": item.image_model,
                     "video_model": item.video_model,
                     "three_d_model": item.three_d_model,
+                    "image_models": list(item.image_models),
+                    "video_models": list(item.video_models),
+                    "three_d_models": (
+                        list(item.three_d_models)
+                        if MEDIA_PROVIDER_PRESETS[item.provider].supports_three_d
+                        else []
+                    ),
                 }
                 for item in normalized
             ],

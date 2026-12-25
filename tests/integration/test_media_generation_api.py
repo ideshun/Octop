@@ -265,3 +265,53 @@ async def test_media_generation_saves_multiple_openai_compatible_providers_witho
     assert body["default_video_provider"] == "selfhosted-video"
     assert [p["id"] for p in body["providers"]] == ["selfhosted-img", "selfhosted-video"]
     assert all(p["provider"] == "openai-compatible" and p["configured"] for p in body["providers"])
+
+
+@pytest.mark.asyncio
+async def test_media_generation_round_trips_fetched_model_lists(
+    env_admin_client: tuple[httpx.AsyncClient, dict[str, str]],
+) -> None:
+    client, auth = env_admin_client
+    provider = {
+        "id": "compat-cached",
+        "provider": "openai-compatible",
+        "display_name": "OpenRouter",
+        "enabled": True,
+        "base_url": "https://openrouter.ai/api/v1",
+        "image_enabled": True,
+        "video_enabled": True,
+        "three_d_enabled": False,
+        "image_model": "tencent/hy-image-v3.5-preview",
+        "video_model": "tbc/mischief-1",
+        "three_d_model": "",
+        "image_models": ["tencent/hy-image-v3.5-preview", "bytedance-seed/seedream-5-5"],
+        "video_models": ["tbc/mischief-1", "tbc/mischief-2"],
+        "three_d_models": [],
+        "api_key": None,
+    }
+
+    saved = await client.put(
+        "/api/admin/media-generation",
+        headers=auth,
+        json={
+            "enabled": True,
+            "providers": [provider],
+            "default_image_provider": "compat-cached",
+            "default_video_provider": "compat-cached",
+            "default_three_d_provider": None,
+        },
+    )
+    assert saved.status_code == 200, saved.text
+    assert saved.json()["providers"][0]["image_models"] == [
+        "tencent/hy-image-v3.5-preview",
+        "bytedance-seed/seedream-5-5",
+    ]
+    assert saved.json()["providers"][0]["video_models"] == ["tbc/mischief-1", "tbc/mischief-2"]
+
+    fetched = await client.get("/api/admin/media-generation", headers=auth)
+    assert fetched.status_code == 200, fetched.text
+    assert fetched.json()["providers"][0]["image_models"] == [
+        "tencent/hy-image-v3.5-preview",
+        "bytedance-seed/seedream-5-5",
+    ]
+    assert fetched.json()["providers"][0]["video_models"] == ["tbc/mischief-1", "tbc/mischief-2"]

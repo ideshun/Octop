@@ -679,3 +679,61 @@ async def test_fetch_models_and_probe_allow_empty_model_ids(
     assert mock_verify.await_count == 1
     assert mock_fetch.await_count == 1
     assert mock_test_model.await_count == 1
+
+
+def test_save_and_load_persists_normalized_candidate_model_lists(
+    store: tuple[MediaGenerationSettingsStore, SettingsRepo, SecretRepo],
+) -> None:
+    media, settings, _ = store
+    saved = media.save(
+        enabled=True,
+        providers=[
+            MediaProviderUpdate(
+                id="compat-openrouter",
+                provider="openai-compatible",
+                display_name="OpenRouter",
+                enabled=True,
+                base_url="https://openrouter.ai/api/v1",
+                image_enabled=True,
+                video_enabled=True,
+                image_model="tencent/hy-image-v3.5-preview",
+                video_model="tbc/mischief-1",
+                image_models=(
+                    " tencent/hy-image-v3.5-preview ",
+                    "",
+                    "bytedance-seed/seedream-5-5",
+                    "tencent/hy-image-v3.5-preview",
+                ),
+                video_models=("tbc/mischief-1", " ", "tbc/mischief-2"),
+                three_d_models=("should-be-dropped",),
+            )
+        ],
+        default_image_provider="compat-openrouter",
+        default_video_provider="compat-openrouter",
+    )
+
+    assert saved.providers[0].image_models == (
+        "tencent/hy-image-v3.5-preview",
+        "bytedance-seed/seedream-5-5",
+    )
+    assert saved.providers[0].video_models == ("tbc/mischief-1", "tbc/mischief-2")
+    assert saved.providers[0].three_d_models == ()
+
+    reloaded = media.load()
+    assert reloaded.providers[0].image_models == (
+        "tencent/hy-image-v3.5-preview",
+        "bytedance-seed/seedream-5-5",
+    )
+    assert reloaded.providers[0].video_models == ("tbc/mischief-1", "tbc/mischief-2")
+
+    # Legacy stored JSON without candidate list keys continues to load cleanly.
+    import json
+
+    raw = json.loads(settings.get("media_generation_config_v2") or "{}")
+    for key in ("image_models", "video_models", "three_d_models"):
+        raw["providers"][0].pop(key, None)
+    settings.set("media_generation_config_v2", json.dumps(raw))
+    legacy = media.load()
+    assert legacy.providers[0].image_models == ()
+    assert legacy.providers[0].video_models == ()
+    assert legacy.providers[0].three_d_models == ()
