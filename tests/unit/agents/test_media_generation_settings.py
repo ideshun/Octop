@@ -515,3 +515,63 @@ async def test_openai_compatible_clear_api_key_skips_stored_key_on_probe_and_fet
     assert mock_verify.await_args.args[1] == ""
     assert mock_fetch.await_args is not None
     assert mock_fetch.await_args.args[1] == ""
+
+
+@pytest.mark.asyncio
+async def test_fetch_models_and_probe_allow_empty_model_ids(
+    store: tuple[MediaGenerationSettingsStore, SettingsRepo, SecretRepo],
+) -> None:
+    from unittest.mock import AsyncMock, patch
+
+    media, _, _ = store
+    draft = MediaProviderUpdate(
+        id="compat-empty-models",
+        provider="openai-compatible",
+        display_name="OpenAI Compatible",
+        enabled=True,
+        base_url="http://127.0.0.1:8000/v1",
+        image_enabled=True,
+        video_enabled=True,
+        image_model="",
+        video_model="",
+        api_key=None,
+    )
+    with (
+        patch(
+            "octop.infra.agents.settings.media_generation.verify_media_credentials",
+            new=AsyncMock(return_value={"ok": True}),
+        ) as mock_verify,
+        patch(
+            "octop.infra.agents.settings.media_generation.fetch_media_provider_models",
+            new=AsyncMock(
+                return_value={"ok": True, "image_models": ["m1"], "video_models": ["v1"]}
+            ),
+        ) as mock_fetch,
+        patch(
+            "octop.infra.agents.settings.media_generation.verify_media_model",
+            new=AsyncMock(return_value={"ok": True}),
+        ) as mock_test_model,
+    ):
+        assert await media.test_connection(draft) == {"ok": True}
+        assert await media.fetch_models(draft) == {
+            "ok": True,
+            "image_models": ["m1"],
+            "video_models": ["v1"],
+        }
+        image_only = MediaProviderUpdate(
+            id="compat-empty-models",
+            provider="openai-compatible",
+            display_name="OpenAI Compatible",
+            enabled=True,
+            base_url="http://127.0.0.1:8000/v1",
+            image_enabled=True,
+            video_enabled=True,
+            image_model="gpt-image-1",
+            video_model="",
+            api_key=None,
+        )
+        assert await media.test_model(image_only, kind="image") == {"ok": True}
+
+    assert mock_verify.await_count == 1
+    assert mock_fetch.await_count == 1
+    assert mock_test_model.await_count == 1

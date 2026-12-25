@@ -333,7 +333,11 @@ def _normalized_update(item: MediaProviderUpdate) -> MediaProviderUpdate:
     )
 
 
-def _validate_provider(item: MediaProviderUpdate) -> None:
+def _validate_provider(
+    item: MediaProviderUpdate,
+    *,
+    require_models: bool = True,
+) -> None:
     if not _PROVIDER_ID.fullmatch(item.id):
         raise _bad_args(
             "provider id must use 1-64 lowercase letters, numbers, dots, underscores, or hyphens"
@@ -350,6 +354,8 @@ def _validate_provider(item: MediaProviderUpdate) -> None:
         raise _bad_args(f"provider {item.id} base_url must be {scheme_label} URL")
     if item.three_d_enabled and not preset.supports_three_d:
         raise _bad_args(f"provider {item.provider} does not support 3D generation")
+    if not require_models:
+        return
     if item.enabled and not (item.image_enabled or item.video_enabled or item.three_d_enabled):
         raise _bad_args(f"provider {item.id} must enable image, video, or 3D generation")
     if item.enabled and item.image_enabled and not item.image_model:
@@ -1047,7 +1053,7 @@ class MediaGenerationSettingsStore:
         item: MediaProviderUpdate,
     ) -> dict[str, object]:
         normalized = _normalized_update(item)
-        _validate_provider(normalized)
+        _validate_provider(normalized, require_models=False)
         stored_key = "" if normalized.clear_api_key else (self.api_key(normalized.id) or "")
         key = normalized.api_key or stored_key
         if not key and MEDIA_PROVIDER_PRESETS[normalized.provider].requires_api_key:
@@ -1063,7 +1069,7 @@ class MediaGenerationSettingsStore:
         item: MediaProviderUpdate,
     ) -> dict[str, object]:
         normalized = _normalized_update(item)
-        _validate_provider(normalized)
+        _validate_provider(normalized, require_models=False)
         stored_key = "" if normalized.clear_api_key else (self.api_key(normalized.id) or "")
         key = normalized.api_key or stored_key
         if not key and MEDIA_PROVIDER_PRESETS[normalized.provider].requires_api_key:
@@ -1081,9 +1087,18 @@ class MediaGenerationSettingsStore:
         kind: MediaTestKind,
     ) -> dict[str, object]:
         normalized = _normalized_update(item)
-        _validate_provider(normalized)
+        _validate_provider(normalized, require_models=False)
         if not getattr(normalized, _kind_enabled_attr(kind)):
             raise _bad_args(f"provider {normalized.id!r} does not enable {kind}")
+        model_attr = (
+            "image_model"
+            if kind == "image"
+            else "video_model"
+            if kind == "video"
+            else "three_d_model"
+        )
+        if not getattr(normalized, model_attr):
+            raise _bad_args(f"{model_attr} is required for provider {normalized.id}")
         stored_key = "" if normalized.clear_api_key else (self.api_key(normalized.id) or "")
         key = normalized.api_key or stored_key
         if not key and MEDIA_PROVIDER_PRESETS[normalized.provider].requires_api_key:

@@ -214,4 +214,24 @@ describe("buildProviderDraft", () => {
     expect(replaced.clear_api_key).toBe(false);
     expect(replaced.api_key).toBe("sk-new-key");
   });
+
+  it("reads enabled flags from stored values when validating a subset of fields", () => {
+    const draft = buildProviderDraft(
+      provider({ image_enabled: true, video_enabled: true }),
+      {
+        display_name: "Compat",
+        base_url: "http://127.0.0.1:8000/v1",
+        api_key: "",
+      },
+      {
+        image_enabled: false,
+        video_enabled: true,
+        video_model: "wan2.2-t2v",
+      },
+    );
+
+    expect(draft.image_enabled).toBe(false);
+    expect(draft.video_enabled).toBe(true);
+    expect(draft.video_model).toBe("wan2.2-t2v");
+  });
 });
