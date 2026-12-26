@@ -1,4 +1,4 @@
-import { useCallback, useEffect, useMemo, useState } from "react";
+import { useCallback, useEffect, useMemo, useRef, useState } from "react";
 import {
   Alert,
   App,
@@ -347,6 +347,13 @@ export function MediaGenerationSettingsPanel() {
   const [loading, setLoading] = useState(true);
   const [saving, setSaving] = useState(false);
   const [testing, setTesting] = useState<string | null>(null);
+  const [modalTestStatus, setModalTestStatus] = useState<{
+    kind: "credentials" | "image" | "video" | "3d";
+    state: "running" | "success" | "error";
+    message: string;
+    elapsedMs?: number;
+  } | null>(null);
+  const modalSessionRef = useRef(0);
   const [fetchingModels, setFetchingModels] = useState(false);
   const [fetchedModels, setFetchedModels] = useState<{
     image_models: string[];
@@ -453,6 +460,8 @@ export function MediaGenerationSettingsPanel() {
     mode: ProviderModalMode,
     provider: MediaProviderDraft,
   ) => {
+    modalSessionRef.current += 1;
+    setModalTestStatus(null);
     setProviderModalMode(mode);
     setEditingProvider(provider);
     const savedImageModels = provider.image_models ?? [];
@@ -495,6 +504,8 @@ export function MediaGenerationSettingsPanel() {
   const handleProviderTypeChange = (providerName: MediaProviderName) => {
     const next = makeProvider(providerName);
     if (!next) return;
+    modalSessionRef.current += 1;
+    setModalTestStatus(null);
     setEditingProvider(next);
     setFetchedModels(null);
     form.setFieldsValue({
@@ -576,33 +587,74 @@ export function MediaGenerationSettingsPanel() {
   const handleTest = async (
     provider: MediaProviderDraft,
     kind: "credentials" | "image" | "video" | "3d",
+    options?: { trackInModal?: boolean },
   ) => {
     const testId = `${provider.id}:${kind}`;
+    const trackInModal = Boolean(options?.trackInModal);
+    const sessionId = modalSessionRef.current;
+    const startedAt = Date.now();
     setTesting(testId);
+    if (trackInModal) {
+      setModalTestStatus({
+        kind,
+        state: "running",
+        message: t(
+          kind === "credentials"
+            ? "mediaGeneration.testRunningCredentials"
+            : "mediaGeneration.testRunningModel",
+        ),
+      });
+    }
     try {
       const result = await mediaGenerationApi.test({
         kind,
         provider: providerInput(provider),
       });
+      const elapsedMs = Date.now() - startedAt;
       if (!result.ok) {
-        message.error(result.error || t("mediaGeneration.testFailed"));
+        const errorText = result.error || t("mediaGeneration.testFailed");
+        message.error(errorText);
+        if (trackInModal && modalSessionRef.current === sessionId) {
+          setModalTestStatus({
+            kind,
+            state: "error",
+            message: errorText,
+            elapsedMs,
+          });
+        }
         return;
       }
-      message.success(
-        t(
-          kind === "credentials"
-            ? "mediaGeneration.testSuccess"
-            : kind === "image"
-            ? "mediaGeneration.imageTestSuccess"
-            : kind === "video"
-            ? "mediaGeneration.videoTestSuccess"
-            : "mediaGeneration.threeDTestSuccess",
-        ),
+      const successText = t(
+        kind === "credentials"
+          ? "mediaGeneration.testSuccess"
+          : kind === "image"
+          ? "mediaGeneration.imageTestSuccess"
+          : kind === "video"
+          ? "mediaGeneration.videoTestSuccess"
+          : "mediaGeneration.threeDTestSuccess",
       );
+      message.success(successText);
+      if (trackInModal && modalSessionRef.current === sessionId) {
+        setModalTestStatus({
+          kind,
+          state: "success",
+          message: successText,
+          elapsedMs,
+        });
+      }
     } catch (err) {
-      message.error(
-        err instanceof Error ? err.message : t("mediaGeneration.testFailed"),
-      );
+      const elapsedMs = Date.now() - startedAt;
+      const errorText =
+        err instanceof Error ? err.message : t("mediaGeneration.testFailed");
+      message.error(errorText);
+      if (trackInModal && modalSessionRef.current === sessionId) {
+        setModalTestStatus({
+          kind,
+          state: "error",
+          message: errorText,
+          elapsedMs,
+        });
+      }
     } finally {
       setTesting(null);
     }
@@ -620,7 +672,7 @@ export function MediaGenerationSettingsPanel() {
     if (kind === "video") fields.push("video_model");
     if (kind === "3d") fields.push("three_d_model");
     const provider = await providerFromForm(fields);
-    if (provider) await handleTest(provider, kind);
+    if (provider) await handleTest(provider, kind, { trackInModal: true });
   };
 
   const handleFetchModels = async () => {
@@ -1508,6 +1560,30 @@ export function MediaGenerationSettingsPanel() {
               </Button>
             )}
           </div>
+
+          {modalTestStatus && (
+            <Alert
+              type={
+                modalTestStatus.state === "running"
+                  ? "info"
+                  : modalTestStatus.state === "success"
+                  ? "success"
+                  : "error"
+              }
+              showIcon
+              style={{ marginTop: 12 }}
+              message={
+                modalTestStatus.elapsedMs !== undefined
+                  ? `${modalTestStatus.message}${t(
+                      "mediaGeneration.testStatusElapsed",
+                      {
+                        seconds: (modalTestStatus.elapsedMs / 1000).toFixed(1),
+                      },
+                    )}`
+                  : modalTestStatus.message
+              }
+            />
+          )}
 
           <Alert
             type="warning"
