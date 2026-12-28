@@ -277,8 +277,8 @@ export default function ChannelsPanel({ agentId }: ChannelsPanelProps) {
               group_context: { ...NEW_QQ_GROUP_CONTEXT_CONFIG },
             }
           : GROUP_POLICY_CHANNELS.includes(kind)
-          ? { group_context: defaultGroupContextConfigForKind(kind) }
-          : {}),
+            ? { group_context: defaultGroupContextConfigForKind(kind) }
+            : {}),
       };
       setSecretsSet([]);
       setDrawerInitialValues(defaults);

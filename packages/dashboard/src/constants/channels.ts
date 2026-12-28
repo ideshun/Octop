@@ -1,3 +1,4 @@
+/* oxlint-disable max-lines */
 import { brandMark } from "@/context/branding";
 import channelCatalog from "../../../../src/octop/infra/gateway/channels/catalog.json";
 import qqIcon from "@/assets/channels/qq.svg";

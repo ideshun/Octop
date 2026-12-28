@@ -1,3 +1,4 @@
+/* oxlint-disable max-lines */
 import { useEffect, useState } from "react";
 import {
   Alert,
@@ -141,6 +142,50 @@ function mergeBlockedTerms(existing: string[], draft: string) {
   return { terms: next };
 }
 
+function ScaledInputNumber({
+  value,
+  onChange,
+  scale,
+  min,
+  max,
+  ...rest
+}: {
+  value?: number | null;
+  onChange?: (value: number | null) => void;
+  scale: number;
+  min: number;
+  max: number;
+  id?: string;
+  "aria-label"?: string;
+  "aria-invalid"?: boolean;
+  "aria-describedby"?: string;
+}) {
+  const precision = scale === 100 ? 2 : scale < 1 ? 3 : 0;
+  const displayValue =
+    typeof value === "number"
+      ? Number((value * scale).toFixed(precision))
+      : value;
+  return (
+    <InputNumber
+      {...rest}
+      value={displayValue}
+      min={min}
+      max={max}
+      step={1}
+      precision={precision}
+      style={{ width: "100%" }}
+      onChange={(next) => {
+        if (next === null || next === undefined) {
+          onChange?.(null);
+          return;
+        }
+        const raw = Number(next);
+        onChange?.(scale < 1 ? Math.round(raw / scale) : raw / scale);
+      }}
+    />
+  );
+}
+
 function BlockedTermsEditor({
   id,
   value = [],
@@ -257,31 +302,27 @@ function BlockedTermsEditor({
                 {filtered
                   .slice((currentPage - 1) * 50, currentPage * 50)
                   .map(({ term, index }) => (
-                    <Tag
-                      key={`${index}:${term}`}
-                      closable
-                      closeIcon={
-                        <button
-                          type="button"
-                          aria-label={text("blockedTermsRemove", { term })}
-                          style={{
-                            border: 0,
-                            padding: 0,
-                            background: "none",
-                            cursor: "pointer",
-                          }}
-                        >
-                          ×
-                        </button>
-                      }
-                      onClose={(event) => {
-                        event?.preventDefault();
-                        onChange?.(
-                          value.filter((_, itemIndex) => itemIndex !== index),
-                        );
-                      }}
-                    >
+                    <Tag key={`${index}:${term}`}>
                       {term}
+                      <button
+                        type="button"
+                        aria-label={text("blockedTermsRemove", { term })}
+                        style={{
+                          border: 0,
+                          padding: 0,
+                          marginLeft: 4,
+                          background: "none",
+                          cursor: "pointer",
+                        }}
+                        onClick={(event) => {
+                          event.preventDefault();
+                          onChange?.(
+                            value.filter((_, itemIndex) => itemIndex !== index),
+                          );
+                        }}
+                      >
+                        ×
+                      </button>
                     </Tag>
                   ))}
               </Space>
@@ -350,12 +391,12 @@ export function SocialTriggerSettingsPanel() {
     scope === "defaults"
       ? data?.defaults
       : scope === "channelTypes"
-      ? data?.channelTypes.find((item) => item.channelKind === kind)?.settings
-      : scope === "channelInstances"
-      ? channel?.settings
-      : scope === "groupAgents"
-      ? group?.agentSettings
-      : group?.settings;
+        ? data?.channelTypes.find((item) => item.channelKind === kind)?.settings
+        : scope === "channelInstances"
+          ? channel?.settings
+          : scope === "groupAgents"
+            ? group?.agentSettings
+            : group?.settings;
   const overrideCount = Object.keys(selected?.overrides ?? {}).length;
 
   useEffect(() => {
@@ -497,29 +538,8 @@ export function SocialTriggerSettingsPanel() {
       label={label(name)}
       extra={help ? text(help) : undefined}
       rules={[{ required: true }]}
-      getValueProps={(value: unknown) => ({
-        value:
-          typeof value === "number"
-            ? Number(
-                (value * scale).toFixed(scale === 100 ? 2 : scale < 1 ? 3 : 0),
-              )
-            : value,
-      })}
-      normalize={(value: unknown) =>
-        value === null
-          ? null
-          : scale < 1
-          ? Math.round(Number(value) / scale)
-          : Number(value) / scale
-      }
     >
-      <InputNumber
-        min={min}
-        max={max}
-        step={1}
-        precision={scale === 100 ? 2 : scale < 1 ? 3 : 0}
-        style={{ width: "100%" }}
-      />
+      <ScaledInputNumber min={min} max={max} scale={scale} />
     </Form.Item>
   );
 
@@ -798,10 +818,10 @@ export function SocialTriggerSettingsPanel() {
                     !data.decisionModelSupported
                       ? "modelUnsupported"
                       : !modelEnabled
-                      ? "modelOffHelp"
-                      : data.decisionModelConfigured === false
-                      ? "modelUnavailable"
-                      : "modelHelp",
+                        ? "modelOffHelp"
+                        : data.decisionModelConfigured === false
+                          ? "modelUnavailable"
+                          : "modelHelp",
                   )}
                 >
                   <Switch disabled={!data.decisionModelSupported} />

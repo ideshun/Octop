@@ -6,7 +6,6 @@ import {
   waitFor,
   within,
 } from "@testing-library/react";
-import { ConfigProvider } from "@octop/ui";
 import type { ReactElement } from "react";
 import userEvent from "@testing-library/user-event";
 import { beforeEach, describe, expect, it, vi } from "vitest";
@@ -49,8 +48,7 @@ vi.mock("react-i18next", async () => {
 import { pluginsApi } from "../../../api/modules/plugins";
 import { SocialTriggerSettingsPanel } from "./SocialTriggerSettings";
 
-const render = (view: ReactElement) =>
-  renderView(<ConfigProvider prefixCls="octop">{view}</ConfigProvider>);
+const render = (view: ReactElement) => renderView(view);
 
 const policy: SocialTriggerPolicy = {
   mode: "smart",
@@ -111,11 +109,8 @@ const settings: SocialTriggerSettings = {
 
 async function select(label: string, option: string) {
   await userEvent.click(screen.getByRole("combobox", { name: label }));
-  await userEvent.click(
-    await screen.findByText(option, {
-      selector: ".octop-select-item-option-content",
-    }),
-  );
+  const listbox = await screen.findByRole("listbox");
+  await userEvent.click(await within(listbox).findByText(option));
 }
 
 describe("跨通道群聊设置", () => {
@@ -237,10 +232,7 @@ describe("跨通道群聊设置", () => {
     const dialog = await screen.findByRole("dialog");
     const input = within(dialog).getByLabelText("搜索或添加屏蔽词");
     const add = within(dialog).getByRole("button", { name: "添加" });
-    expect(input.closest(".octop-input-affix-wrapper")).toHaveClass(
-      "octop-input-compact-first-item",
-    );
-    expect(add).toHaveClass("octop-btn-compact-last-item");
+    expect(add.parentElement?.contains(input)).toBe(true);
     fireEvent.paste(input, {
       clipboardData: { getData: () => "第一词\n第二词" },
     });
@@ -310,14 +302,9 @@ describe("跨通道群聊设置", () => {
     const timeout = await screen.findByLabelText(/^决策等待上限/);
     const probability = screen.getByLabelText(/^参与概率/);
     const daily = screen.getByLabelText(/^每天最多调用决策模型/);
-    const probabilityRow =
-      probability.closest(".octop-form-item")?.parentElement;
-    expect(timeout.closest(".octop-form-item")?.parentElement).toBe(
-      probabilityRow,
-    );
-    expect(daily.closest(".octop-form-item")?.parentElement).not.toBe(
-      probabilityRow,
-    );
+    const probabilityRow = probability.closest("div[style*='grid']");
+    expect(timeout.closest("div[style*='grid']")).toBe(probabilityRow);
+    expect(daily.closest("div[style*='grid']")).not.toBe(probabilityRow);
     expect(
       screen.getAllByText(
         "相关度达到门槛后，再按参与概率抽样。判断内容通过后，决定是否参与。",

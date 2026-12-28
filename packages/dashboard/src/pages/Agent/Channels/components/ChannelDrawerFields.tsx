@@ -256,6 +256,24 @@ export function PluginGroupSettingsFields({
 }) {
   const { t, i18n } = useTranslation();
   const language = i18n.resolvedLanguage?.startsWith("zh") ? "zh" : "en";
+  useEffect(() => {
+    const current =
+      (form.getFieldValue("group_context") as Record<string, unknown>) ?? {};
+    let changed = false;
+    const next: Record<string, unknown> = { ...current };
+    for (const field of fields) {
+      if (next[field.name] === undefined) {
+        next[field.name] = field.default;
+        changed = true;
+      }
+    }
+    if (changed) {
+      form.setFieldValue(
+        "group_context",
+        next as unknown as QqGroupContextConfig,
+      );
+    }
+  }, [fields, form]);
   const enabled =
     Form.useWatch(["group_context", "enabled"], form) ?? kind === "discord";
   return (
@@ -349,11 +367,24 @@ export function QqGroupContextPolicyFields({
   const { t, i18n } = useTranslation();
   const language = i18n?.resolvedLanguage?.startsWith("zh") ? "zh" : "en";
   useEffect(() => {
-    form.setFieldValue(
-      "group_context",
-      normalizeQqGroupContextConfig(form.getFieldValue("group_context")),
-    );
-  }, [form]);
+    const current = form.getFieldValue("group_context");
+    const next: Record<string, unknown> = {
+      ...normalizeQqGroupContextConfig(current),
+    };
+    let changed = false;
+    for (const field of pluginChannelSettings) {
+      if (next[field.name] === undefined) {
+        next[field.name] = field.default;
+        changed = true;
+      }
+    }
+    if (changed || !current) {
+      form.setFieldValue(
+        "group_context",
+        next as unknown as QqGroupContextConfig,
+      );
+    }
+  }, [form, pluginChannelSettings]);
   const watchedEnabled = Form.useWatch(["group_context", "enabled"], form);
   const watchedVisibility = Form.useWatch(
     ["group_context", "visibility"],

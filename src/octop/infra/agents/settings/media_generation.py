@@ -645,6 +645,7 @@ async def _fetch_openrouter_media_models(
     base_url: str,
 ) -> dict[str, object]:
     headers = {"Authorization": f"Bearer {api_key}"} if api_key else {}
+
     async def _fetch_one(subpath: str) -> tuple[list[str] | None, str | None, bool]:
         url = _openai_compat_subpath_url(base_url, subpath)
         try:

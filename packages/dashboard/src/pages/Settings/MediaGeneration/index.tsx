@@ -288,7 +288,8 @@ export function MediaGenerationSettingsPanel() {
     const inline = Boolean(options?.inlineInModal);
     const sessionId = modalSessionRef.current;
     const startedAt = Date.now();
-    const isCurrentModal = () => inline && modalSessionRef.current === sessionId;
+    const isCurrentModal = () =>
+      inline && modalSessionRef.current === sessionId;
     setTesting(testId);
     if (isCurrentModal()) {
       setModalTestStatus({

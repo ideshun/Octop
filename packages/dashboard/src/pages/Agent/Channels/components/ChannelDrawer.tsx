@@ -475,6 +475,14 @@ export function ChannelDrawer({
           return;
         }
       }
+      if (rest.group_context && typeof rest.group_context === "object") {
+        config.group_context = {
+          ...(config.group_context && typeof config.group_context === "object"
+            ? (config.group_context as Record<string, unknown>)
+            : {}),
+          ...(rest.group_context as unknown as Record<string, unknown>),
+        };
+      }
     }
     config = {
       ...config,
@@ -637,7 +645,9 @@ export function ChannelDrawer({
                       disabled={isEdit}
                       options={CHANNEL_KEYS.map((k) => ({
                         value: k,
-                        label: CHANNEL_LABELS[k],
+                        label: CHANNEL_LABEL_KEYS[k]
+                          ? t(CHANNEL_LABEL_KEYS[k])
+                          : CHANNEL_LABELS[k],
                       }))}
                     />
                   </Form.Item>
