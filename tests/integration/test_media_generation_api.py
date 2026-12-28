@@ -265,8 +265,6 @@ async def test_media_generation_saves_multiple_openai_compatible_providers_witho
     assert body["default_video_provider"] == "selfhosted-video"
     assert [p["id"] for p in body["providers"]] == ["selfhosted-img", "selfhosted-video"]
     assert all(p["provider"] == "openai-compatible" and p["configured"] for p in body["providers"])
-
-
 @pytest.mark.asyncio
 async def test_media_generation_round_trips_fetched_model_lists(
     env_admin_client: tuple[httpx.AsyncClient, dict[str, str]],

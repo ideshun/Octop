@@ -29,6 +29,7 @@ from octop.infra.usage.analytics import (
     build_usage_overview,
     build_usage_sessions,
 )
+from octop.infra.users.groups import expert_visible_to
 from octop.infra.utils.locale import normalize_locale, resolve_request_locale
 
 router = APIRouter()
@@ -92,29 +93,23 @@ def _summary_or_raise(
         raise OctopError(ErrorCode.INTERNAL_ERROR, str(exc), status=400) from exc
 
 
-def _assert_agent_exists(
-    server: Any,
-    agent_id: str | None,
-    *,
-    user_id: int | None = None,
-) -> None:
+def _assert_agent_exists(server: Any, agent_id: str | None, *, user_id: int) -> None:
     if agent_id is None:
         return
     assert server.app_runtime is not None
-    if server.app_runtime.agent_registry.get_row(agent_id) is not None:
-        return
-    # Allow filtering deleted experts when historical usage rows exist in scope.
-    if (
-        server.services.usage_repo.count_detail(
-            user_id=user_id,
-            agent_id=agent_id,
-            window="all",
-            timezone=_server_timezone(server),
+    row = server.app_runtime.agent_registry.get_row(agent_id)
+    if row is not None and (
+        row.user_id == user_id
+        or (
+            row.enabled
+            and expert_visible_to(server.services.repos, row, user_id=user_id, is_admin=False)
         )
-        > 0
     ):
         return
-    raise OctopError(ErrorCode.AGENT_NOT_FOUND, f"agent {agent_id!r} not found")
+    # Retained usage is scoped to the effective account, including admin as_user.
+    # Test existence independently of the selected date, source and model.
+    if not server.services.usage_repo.has_agent_usage(user_id=user_id, agent_id=agent_id):
+        raise OctopError(ErrorCode.AGENT_NOT_FOUND, f"agent {agent_id!r} not found")
 
 
 def _agent_name_map(server: Any) -> dict[str, str]:

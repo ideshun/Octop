@@ -6,6 +6,43 @@
 
 ## [Unreleased]
 
+### 新增
+- `octop acp` 会把本地已启用专家列为 ACP 会话选项，客户端可以在不重启的情况下切换专家。默认专家在启动时拉起，其他专家在首次选用时启动。服务同时支持 ACP 协议 v1 和 v2：v1 仍用 `session/load` 回放历史，v2 用 `session/resume` 的 `replayFrom`。启动时跳过 IM 通道、定时任务、插件依赖安装、空闲回收扫描和主题同步，握手不必等这些后台服务就绪。
+- `octop acp` 的 v2 连接在每次模型调用后发送 `usage_update`，`session/new` 和 `session/resume` 返回 `availableCommands: []`，握手完成后重复的 `initialize` 返回 `-32600`（依赖支持这些行为的 octop-harness 版本）。
+- `octop acp` 的 v2 连接在每段文本结束时发送整条 `agent_message` / `agent_thought`，`task` 子智能体调用以 `subagent_update` 上报为子会话，对话压缩时发送 `compaction_update`。
+- `octop acp` 的会话记录保存在 `OCTOP_HOME/acp/sessions/`，重启后仍可用 `session/list` 列出并用原专家恢复。专家的工具需要审批时，会通过 `session/request_permission` 询问 IDE 用户。设置了操作用户（`--user` 或 `default_user`）时只列出该用户的专家。
+- `octop acp` 会话以 IDE 传入的 `cwd` 作为专家的工作目录，shell 命令和相对路径都从该目录开始，包括与专家文件同名的相对路径。专家自己的文件仍留在专家工作区，用绝对路径访问。目录不存在，或专家无法访问该目录（沙箱、远程存储、受限本地根目录、托管专家）时，拒绝建立会话。
+
+### 修复
+- `octop acp` 并发首次选用同一专家时只启动一次，后到的请求复用已经拉起的实例。
+- **专家热重载**：保存配置时等当前回合结束后再重建运行实例，合并期间的重复保存，避免正在生成的消息丢失。
+
+## [1.0.3] - 2026-12-25
+
+### 新增
+- **安全与权限**：支持 TOTP / Passkey 登录、用户组资源可见范围控制与模块细粒度权限。
+- **集群与部署**：支持 Helm 多实例集群部署（共用 PostgreSQL）、专家按需懒加载，以及 Docker / 飞牛精简版镜像。
+- **托管专家与 ACP**：支持将对话交由后端 Agent（如 OpenCode）托管；新增 DeepSeek Harness、Antigravity、Qwen Code 内置 Runner，Codex 支持 ChatGPT 账号登录。
+- **知识库**：支持知识图谱、父子段索引、重排序（Rerank）、关键词与混合检索、公开网页快照导入及跨库移动文档。
+- **电脑操控与内网**：支持 Octop 电脑操控（本机及远程虚拟桌面），内置 Tailscale 插件以便访问内网。
+- **渠道、连接器与沙箱**：新增 Slack、WhatsApp 渠道；新增 CalDAV、RAGFlow、WeKnora、GitHub、Gitea、金山文档、WPS 知识库等连接器；新增 CubeSandbox 与 E2B 兼容远程沙箱，以及 COS / S3 / TOS / WebDAV 远程备份。
+- **界面与插件**：支持可插拔前端主题、应用品牌定制（Logo / 标题 / 版本号开关）、对话只读分享、任务进度面板与运行轨迹、Token 用量四视图统计及腾讯云 CLS / Langfuse 观测接入。
+
+### 修复
+- 修复 SOCKS 代理下缺少 `socksio` 导致模型调用失败的问题。
+- 修复聊天历史与工具结果匹配错位、刷新后进度回退及文件重复统计问题，支持本轮失败/停止/上限状态展示与断点恢复。
+- 修复知识库并发索引、稀疏表格导入慢、远程浏览器点击坐标偏移及应用内升级版本显示异常等问题。
+- 修复云端协同断连、多副本配置同步、专家配额并发校验与存储后端策略绕过等问题。
+
+### 变更
+- 电脑操控迁移至宿主 CLI 连接器统一配置；桌面端改用 Electron 壳；内置专家并入专家市场。
+- 新增 `octop doctor db` 数据库诊断修复及 `octop migrate openclaw/hermes` 迁移命令。
+- 升级运行时依赖：`octop-harness` 1.0.17、`octop-gateway` 1.0.8、`octop-memory` 1.0.9、`octop-browser` 1.0.1。
+
+### 安全
+- 登录失败统一响应防账号枚举，PostgreSQL 下 MFA / 登录失败计数串行防竞态。
+- 限制备份 ZIP 解压范围、收紧本机 API 与工作区路径边界、禁止宿主机目录挂载进 Docker 专家，并脱敏日志中的 token / bearer 凭证。
+
 ## [1.0.3b15] - 2026-12-24
 
 ### 新增
