@@ -3,12 +3,13 @@
 from __future__ import annotations
 
 from collections.abc import Iterator, Sequence
-from contextlib import contextmanager
+from contextlib import contextmanager, nullcontext
 from dataclasses import dataclass
-from typing import Literal
+from typing import Any, Literal
 
 from octop.infra.db.pool import DatabasePool
 from octop.infra.db.repos._base import DbRow, bool_int, map_rows, now_ts, partial_updates
+from octop.infra.db.repos.resource_group_grants import replace_group_grants
 from octop.infra.knowledge.relpath import (
     ancestor_dirs,
     normalize_kb_path,
@@ -110,15 +111,22 @@ class KnowledgeDocumentRow:
     created_at: int
     updated_at: int
     source_url: str = ""
+    parent_path: str = ""
 
     @classmethod
     def from_row(cls, r: DbRow) -> KnowledgeDocumentRow:
+        path = str(r["path"])
+        try:
+            parent = str(r["parent_path"])
+        except (IndexError, KeyError):  # Pre-v34 sqlite3.Row or PostgreSQL mapping.
+            parent = path_parent(path)
         return cls(
             id=str(r["document_id"]),
             pk=int(r["id"]),
             kb_id=r["kb_id"],
-            path=str(r["path"]),
-            filename=str(r["filename"] or path_basename(str(r["path"]))),
+            path=path,
+            parent_path=parent,
+            filename=str(r["filename"] or path_basename(path)),
             is_dir=bool(int(r["is_dir"])),
             content_type=r["content_type"],
             byte_size=r["byte_size"],
@@ -151,6 +159,7 @@ class KnowledgeRepo:
         description: str = "",
         default_open: bool = False,
         shared: bool = False,
+        group_ids: Sequence[str] = (),
         icon_name: str = "",
         icon_url: str = "",
         embedding_model: str = "",
@@ -209,13 +218,16 @@ class KnowledgeRepo:
                         ts,
                     ),
                 )
+            # A shared base with no grants is public, so publish both in one commit.
+            if group_ids:
+                replace_group_grants(conn, RESOURCE_KNOWLEDGE_BASE, kb_id, group_ids)
         row = self.get_base(kb_id)
         if row is None:
             raise RuntimeError(f"knowledge base insert failed: {kb_id}")
         return row
 
     def list_visible(self, user_id: int) -> list[KnowledgeBaseRow]:
-        with self._db.connect() as conn:
+        with self._db.read_connect() as conn:
             clause = group_visibility_sql(RESOURCE_KNOWLEDGE_BASE, "kb.knowledge_base_id")
             rows = conn.execute(
                 "SELECT kb.* FROM knowledge_bases kb "
@@ -227,12 +239,12 @@ class KnowledgeRepo:
         return map_rows(rows, KnowledgeBaseRow)
 
     def list_all(self) -> list[KnowledgeBaseRow]:
-        with self._db.connect() as conn:
+        with self._db.read_connect() as conn:
             rows = conn.execute("SELECT * FROM knowledge_bases ORDER BY name").fetchall()
         return map_rows(rows, KnowledgeBaseRow)
 
     def count_bases_for_owner(self, owner_user_id: int) -> int:
-        with self._db.connect() as conn:
+        with self._db.read_connect() as conn:
             row = conn.execute(
                 "SELECT COUNT(*) AS c FROM knowledge_bases WHERE owner_user_id = ?",
                 (owner_user_id,),
@@ -240,7 +252,7 @@ class KnowledgeRepo:
         return int(row["c"]) if row else 0
 
     def get_base(self, kb_id: str) -> KnowledgeBaseRow | None:
-        with self._db.connect() as conn:
+        with self._db.read_connect() as conn:
             r = conn.execute(
                 "SELECT * FROM knowledge_bases WHERE knowledge_base_id = ?",
                 (kb_id,),
@@ -262,6 +274,7 @@ class KnowledgeRepo:
         doc_count: int | None = None,
         max_documents: int | None = None,
         config_json: str | None = None,
+        conn: Any | None = None,
     ) -> None:
         fields, params = partial_updates(
             [
@@ -283,8 +296,8 @@ class KnowledgeRepo:
         fields.append("updated_at = ?")
         params.append(now_ts())
         params.append(kb_id)
-        with self._db.transaction() as conn:
-            conn.execute(
+        with self._db.transaction() if conn is None else nullcontext(conn) as tx:
+            tx.execute(
                 f"UPDATE knowledge_bases SET {', '.join(fields)} WHERE knowledge_base_id = ?",
                 params,
             )
@@ -316,10 +329,19 @@ class KnowledgeRepo:
                     continue
                 conn.execute(
                     "INSERT INTO knowledge_documents("
-                    "document_id, kb_id, path, filename, is_dir, content_type, byte_size, "
+                    "document_id, kb_id, path, parent_path, filename, is_dir, content_type, byte_size, "
                     "content_hash, status, error_message, chunk_count, created_at, updated_at"
-                    ") VALUES (?, ?, ?, ?, 1, ?, 0, '', 'ready', '', 0, ?, ?)",
-                    (new_ulid(), kb_id, folder, path_basename(folder), _DIR_CONTENT_TYPE, ts, ts),
+                    ") VALUES (?, ?, ?, ?, ?, 1, ?, 0, '', 'ready', '', 0, ?, ?)",
+                    (
+                        new_ulid(),
+                        kb_id,
+                        folder,
+                        path_parent(folder),
+                        path_basename(folder),
+                        _DIR_CONTENT_TYPE,
+                        ts,
+                        ts,
+                    ),
                 )
         row = self.get_document_by_path(kb_id, rel)
         if row is None:
@@ -362,14 +384,15 @@ class KnowledgeRepo:
                     raise ValueError(f"knowledge bases support at most {max_documents} documents")
             conn.execute(
                 "INSERT INTO knowledge_documents("
-                "document_id, kb_id, path, filename, is_dir, content_type, byte_size, "
+                "document_id, kb_id, path, parent_path, filename, is_dir, content_type, byte_size, "
                 "content_hash, status, error_message, chunk_count, created_at, updated_at, "
                 "source_url"
-                ") VALUES (?, ?, ?, ?, 0, ?, ?, ?, ?, '', 0, ?, ?, ?)",
+                ") VALUES (?, ?, ?, ?, ?, 0, ?, ?, ?, ?, '', 0, ?, ?, ?)",
                 (
                     doc_id,
                     kb_id,
                     rel,
+                    path_parent(rel),
                     name,
                     content_type,
                     byte_size,
@@ -392,7 +415,7 @@ class KnowledgeRepo:
         return row
 
     def list_documents(self, kb_id: str) -> list[KnowledgeDocumentRow]:
-        with self._db.connect() as conn:
+        with self._db.read_connect() as conn:
             rows = conn.execute(
                 "SELECT * FROM knowledge_documents WHERE kb_id = ? ORDER BY is_dir DESC, path",
                 (kb_id,),
@@ -419,14 +442,14 @@ class KnowledgeRepo:
             raise ValueError("after_id requires limit")
 
         parent = normalize_kb_path(prefix)
-        branch = f"{parent}/" if parent else ""
         sql = "SELECT * FROM knowledge_documents WHERE kb_id = ?"
         params: list[object] = [kb_id]
-        if branch:
-            # Prefix matching is case-sensitive, even for folders containing LIKE wildcards.
-            sql += " AND substr(path, 1, ?) = ?"
-            params.extend([len(branch), branch])
         if query or status:
+            if parent:
+                # Case-sensitive subtree, even for folders containing LIKE wildcards.
+                branch = f"{parent}/"
+                sql += " AND substr(path, 1, ?) = ?"
+                params.extend([len(branch), branch])
             sql += " AND is_dir = 0"
             if query:
                 # psycopg requires every percent sign (including wildcards) in bind values.
@@ -441,12 +464,12 @@ class KnowledgeRepo:
                 sql += " AND status = ?"
                 params.append(status)
         else:
-            sql += " AND substr(path, ?) NOT LIKE ?"
-            params.extend([len(branch) + 1, "%/%"])
+            sql += " AND parent_path = ?"
+            params.append(parent)
         if kind == "folders":
             sql += " AND is_dir = 1"
 
-        with self._db.connect() as conn:
+        with self._db.read_connect() as conn:
             if after_id is not None:
                 # Validate the cursor against exactly the same KB, subtree, kind and filters.
                 anchor_row = conn.execute(
@@ -473,7 +496,7 @@ class KnowledgeRepo:
         if not unique_ids:
             return []
         by_id: dict[str, KnowledgeDocumentRow] = {}
-        with self._db.connect() as conn:
+        with self._db.read_connect() as conn:
             for offset in range(0, len(unique_ids), _BATCH_QUERY_CHUNK_SIZE):
                 batch = unique_ids[offset : offset + _BATCH_QUERY_CHUNK_SIZE]
                 placeholders = ", ".join("?" * len(batch))
@@ -488,7 +511,7 @@ class KnowledgeRepo:
 
     def list_navigation_documents(self, kb_id: str) -> list[KnowledgeNavigationRow]:
         """Lightweight projection of all non-folder documents, in path order."""
-        with self._db.connect() as conn:
+        with self._db.read_connect() as conn:
             rows = conn.execute(
                 "SELECT document_id, path, filename, content_type, source_url "
                 "FROM knowledge_documents "
@@ -499,7 +522,7 @@ class KnowledgeRepo:
         return map_rows(rows, KnowledgeNavigationRow)
 
     def get_document(self, doc_id: str) -> KnowledgeDocumentRow | None:
-        with self._db.connect() as conn:
+        with self._db.read_connect() as conn:
             r = conn.execute(
                 "SELECT * FROM knowledge_documents WHERE document_id = ?",
                 (doc_id,),
@@ -508,7 +531,7 @@ class KnowledgeRepo:
 
     def get_document_by_path(self, kb_id: str, path: str) -> KnowledgeDocumentRow | None:
         rel = normalize_kb_path(path)
-        with self._db.connect() as conn:
+        with self._db.read_connect() as conn:
             r = conn.execute(
                 "SELECT * FROM knowledge_documents WHERE kb_id = ? AND path = ?",
                 (kb_id, rel),
@@ -528,10 +551,12 @@ class KnowledgeRepo:
         chunk_count: int | None = None,
         path: str | None = None,
     ) -> None:
+        rel = normalize_kb_path(path) if path is not None else None
         fields, params = partial_updates(
             [
                 ("filename", filename),
-                ("path", normalize_kb_path(path) if path is not None else None),
+                ("path", rel),
+                ("parent_path", path_parent(rel) if rel is not None else None),
                 ("content_type", content_type),
                 ("byte_size", byte_size),
                 ("content_hash", content_hash),
@@ -633,7 +658,7 @@ class KnowledgeRepo:
         return removed
 
     def count_documents(self, kb_id: str) -> int:
-        with self._db.connect() as conn:
+        with self._db.read_connect() as conn:
             row = conn.execute(
                 "SELECT COUNT(*) AS n FROM knowledge_documents WHERE kb_id = ? AND is_dir = 0",
                 (kb_id,),
@@ -689,7 +714,7 @@ class KnowledgeRepo:
         if not document.is_dir:
             return [document]
         prefix = f"{document.path}/"
-        with self._db.connect() as conn:
+        with self._db.read_connect() as conn:
             rows = conn.execute(
                 "SELECT * FROM knowledge_documents WHERE kb_id = ? AND "
                 "(path = ? OR substr(path, 1, ?) = ?) ORDER BY is_dir DESC, path",
@@ -744,12 +769,15 @@ class KnowledgeRepo:
                 prefix = f"{document.path}/"
                 conn.execute(
                     "UPDATE knowledge_documents SET "
-                    "kb_id = ?, path = ? || substr(path, ?), updated_at = ? "
+                    "kb_id = ?, path = ? || substr(path, ?), "
+                    "parent_path = ? || substr(parent_path, ?), updated_at = ? "
                     "WHERE kb_id = ? AND substr(path, 1, ?) = ?",
                     (
                         target_kb_id,
                         new_path,
-                        len(document.path) + 1,
+                        len(prefix),
+                        new_path,
+                        len(prefix),
                         ts,
                         document.kb_id,
                         len(prefix),
@@ -758,9 +786,16 @@ class KnowledgeRepo:
                 )
             conn.execute(
                 "UPDATE knowledge_documents SET "
-                "kb_id = ?, filename = ?, path = ?, updated_at = ? "
+                "kb_id = ?, filename = ?, path = ?, parent_path = ?, updated_at = ? "
                 "WHERE document_id = ?",
-                (target_kb_id, path_basename(new_path), new_path, ts, document.id),
+                (
+                    target_kb_id,
+                    path_basename(new_path),
+                    new_path,
+                    path_parent(new_path),
+                    ts,
+                    document.id,
+                ),
             )
             for doc_id in reindex_ids:
                 conn.execute(
@@ -782,15 +817,25 @@ class KnowledgeRepo:
                 prefix = f"{document.path}/"
                 conn.execute(
                     "UPDATE knowledge_documents SET "
-                    "path = ? || substr(path, ?), updated_at = ? "
+                    "path = ? || substr(path, ?), "
+                    "parent_path = ? || substr(parent_path, ?), updated_at = ? "
                     "WHERE kb_id = ? AND substr(path, 1, ?) = ?",
-                    (new_path, len(document.path) + 1, ts, document.kb_id, len(prefix), prefix),
+                    (
+                        new_path,
+                        len(prefix),
+                        new_path,
+                        len(prefix),
+                        ts,
+                        document.kb_id,
+                        len(prefix),
+                        prefix,
+                    ),
                 )
             conn.execute(
                 "UPDATE knowledge_documents SET "
-                "filename = ?, path = ?, updated_at = ? "
+                "filename = ?, path = ?, parent_path = ?, updated_at = ? "
                 "WHERE document_id = ?",
-                (path_basename(new_path), new_path, ts, document.id),
+                (path_basename(new_path), new_path, path_parent(new_path), ts, document.id),
             )
         return self.get_document(document.id)
 
