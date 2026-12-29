@@ -23,6 +23,10 @@ import dingtalkIcon from "@/assets/channels/dingtalk.svg";
 import openidIcon from "@/assets/providers/openid.svg";
 
 const SSO_PANEL_CLASS = cn(PANEL_SHELL_CLASS, "w-full pb-0");
+const SSO_PANEL_BODY_CLASS = cn(
+  PANEL_BODY_CLASS,
+  "flex flex-col overflow-hidden pr-0 pb-4 max-md:block max-md:overflow-visible max-md:pb-0",
+);
 
 type TabKey = "local" | "roles" | "groups" | OauthAppKind | "oidc" | "ldap";
 
@@ -118,7 +122,7 @@ function AdminUsersPageBody() {
           title={t("adminSso.oidcTitle")}
           description={t("adminSso.oidcDesc")}
         />
-        <div className={PANEL_BODY_CLASS}>
+        <div className={SSO_PANEL_BODY_CLASS}>
           <SsoPanel />
         </div>
       </div>
@@ -131,7 +135,7 @@ function AdminUsersPageBody() {
           title={t("adminSso.ldapTitle")}
           description={t("adminSso.ldapDesc")}
         />
-        <div className={PANEL_BODY_CLASS}>
+        <div className={SSO_PANEL_BODY_CLASS}>
           <LdapPanel />
         </div>
       </div>
