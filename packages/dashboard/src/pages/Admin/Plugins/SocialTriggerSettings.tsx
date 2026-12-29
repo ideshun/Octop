@@ -230,16 +230,19 @@ function BlockedTermsEditor({
 
   return (
     <>
-      <Space>
+      <div className="flex items-center gap-2.5">
         <Button
           id={id}
+          size="small"
           aria-label={text("blockedTermsManage")}
           onClick={() => setOpen(true)}
         >
           {text("blockedTermsManage")}
         </Button>
-        <span>{text("blockedTermsCount", { count: value.length })}</span>
-      </Space>
+        <span className="text-xs text-muted-foreground">
+          {text("blockedTermsCount", { count: value.length })}
+        </span>
+      </div>
       <Modal
         title={text("blockedTermsManage")}
         open={open}
@@ -544,46 +547,50 @@ export function SocialTriggerSettingsPanel() {
   );
 
   return (
-    <section className={styles.root} style={{ margin: "24px 0" }}>
-      <h4 style={{ margin: "0 0 20px", fontSize: 18, fontWeight: 600 }}>
+    <section
+      className={`${styles.root} flex flex-col gap-3 rounded-[12px] border border-border bg-card p-3.5`}
+    >
+      <h4 className="m-0 text-xs font-semibold tracking-[0.4px] text-muted-foreground uppercase">
         {text("title")}
       </h4>
       <Form
         form={form}
         layout="vertical"
+        className="flex flex-col gap-3"
         onValuesChange={() => setDirty(true)}
         onFinish={() => void save()}
       >
-        <div style={grid}>
-          <Form.Item
-            name="enabled"
-            label={text("enabled")}
-            valuePropName="checked"
-            extra={text("enabledHelp")}
-          >
-            <Switch />
-          </Form.Item>
-          <Form.Item
-            name="dryRun"
-            label={text("dryRun")}
-            valuePropName="checked"
-            extra={text("dryRunHelp")}
-          >
-            <Switch />
-          </Form.Item>
+        <div className="grid grid-cols-1 gap-2.5 sm:grid-cols-2">
+          <div className="rounded-[8px] border border-border bg-muted/35 px-3 py-2">
+            <Form.Item
+              name="enabled"
+              label={text("enabled")}
+              valuePropName="checked"
+              extra={text("enabledHelp")}
+              className="py-0!"
+            >
+              <Switch />
+            </Form.Item>
+          </div>
+          <div className="rounded-[8px] border border-border bg-muted/35 px-3 py-2">
+            <Form.Item
+              name="dryRun"
+              label={text("dryRun")}
+              valuePropName="checked"
+              extra={text("dryRunHelp")}
+              className="py-0!"
+            >
+              <Switch />
+            </Form.Item>
+          </div>
         </div>
         {dryRun === false && (
-          <Alert
-            style={{ marginBottom: 20 }}
-            type="warning"
-            showIcon
-            message={text("liveWarning")}
-          />
+          <Alert type="warning" showIcon message={text("liveWarning")} />
         )}
-        <div style={{ ...grid, marginTop: 12 }}>
+        <div style={grid}>
           <Form.Item
-            className={styles.scope}
             htmlFor="social-trigger-scope"
+            className={styles.scopeField}
             label={
               <div className={styles.scopeHeader}>
                 <span>{text("scope")}</span>
@@ -607,18 +614,9 @@ export function SocialTriggerSettingsPanel() {
                 </Popconfirm>
               </div>
             }
-            extra={
-              <span
-                style={{
-                  display: "block",
-                  marginTop: 4,
-                }}
-              >
-                {text(
-                  scope === "defaults" ? "defaultScopeHelp" : "inheritanceHelp",
-                )}
-              </span>
-            }
+            extra={text(
+              scope === "defaults" ? "defaultScopeHelp" : "inheritanceHelp",
+            )}
           >
             <Select
               id="social-trigger-scope"
@@ -853,14 +851,7 @@ export function SocialTriggerSettingsPanel() {
             )}
             {automatic && (
               <>
-                <h5
-                  style={{
-                    margin: "24px 0 16px",
-                    fontSize: 16,
-                    fontWeight: 600,
-                    lineHeight: 1.5,
-                  }}
-                >
+                <h5 className="m-0 mt-1 border-t border-border pt-3 text-xs font-semibold tracking-[0.4px] text-muted-foreground uppercase">
                   {text("frequency")}
                 </h5>
                 {number("cooldownSeconds", 0, 86400)}

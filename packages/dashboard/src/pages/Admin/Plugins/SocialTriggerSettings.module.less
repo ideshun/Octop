@@ -3,19 +3,20 @@
   :global(.octop-form-item-explain),
   :global(.octop-alert-message),
   :global(.octop-alert-description) {
-    font-size: 14px;
-    line-height: 1.6;
+    font-size: 12px;
+    line-height: 1.5;
   }
 }
 
 .description {
-  color: var(--fn-text-tertiary);
-  font-size: 14px;
-  line-height: 1.6;
+  color: var(--muted-foreground);
+  font-size: 12px;
+  line-height: 1.5;
 }
 
-.scope {
-  :global(.octop-form-item-label > label) {
+.scopeField {
+  > label,
+  > label > span {
     width: 100%;
   }
 }
@@ -25,4 +26,5 @@
   width: 100%;
   align-items: center;
   justify-content: space-between;
+  gap: 8px;
 }
